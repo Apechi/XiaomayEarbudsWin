@@ -36,7 +36,7 @@ pub enum SessionCommand {
     Disconnect,
 }
 
-const LOOP_TICK: Duration = Duration::from_millis(250);
+const LOOP_TICK: Duration = Duration::from_millis(50);
 
 pub fn run_session(
     address: u64,
@@ -112,13 +112,13 @@ fn run_session_inner(
     send(&writer, &proto.encode_start_authentication().encode())?;
 
     let mut authenticated = false;
-    let mut auth_deadline = 0u32; // ticks of LOOP_TICK; 8s ≈ 32 ticks
+    let mut auth_deadline = 0u32; // ticks of LOOP_TICK (50ms); 8s = 160 ticks
     while !authenticated {
         auth_deadline += 1;
-        if auth_deadline > 32 {
+        if auth_deadline > 160 {
             return Err(Error::new(HRESULT(-2), "authentication timed out"));
         }
-        if !handle_commands(cmd_rx, &mut proto, &writer, event_tx) {
+        if !handle_commands(cmd_rx, &mut proto, &mut state, &writer, event_tx) {
             return Ok(());
         }
         match chunk_rx.recv_timeout(LOOP_TICK) {
@@ -147,7 +147,7 @@ fn run_session_inner(
 
     // ---- Main loop -------------------------------------------------------
     loop {
-        if !handle_commands(cmd_rx, &mut proto, &writer, event_tx) {
+        if !handle_commands(cmd_rx, &mut proto, &mut state, &writer, event_tx) {
             break;
         }
         match chunk_rx.recv_timeout(LOOP_TICK) {
@@ -170,6 +170,7 @@ fn run_session_inner(
 fn handle_commands(
     cmd_rx: &Receiver<SessionCommand>,
     proto: &mut Protocol,
+    state: &mut DeviceState,
     writer: &DataWriter,
     event_tx: &Sender<SessionEvent>,
 ) -> bool {
@@ -207,6 +208,11 @@ fn handle_commands(
             }
             SessionCommand::SetAnc(mode) => {
                 let _ = send(writer, &proto.encode_set_anc(mode).encode());
+                // Optimistically update and broadcast so main window + flyout stay in sync instantly.
+                state.anc_mode = Some(mode as u8);
+                let _ = event_tx.send(SessionEvent::StateUpdated {
+                    state: state.clone(),
+                });
             }
             SessionCommand::SetEqPreset(preset) => {
                 let _ = send(writer, &proto.encode_eq_preset(preset).encode());

@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { applyDomI18n, Lang, normalizeLang, presetLabel, t } from "./i18n";
 import {
   createIcons,
   Plus,
@@ -27,12 +28,23 @@ import {
   PhoneCall,
   Waves,
   SlidersHorizontal,
+  Settings,
+  Disc3,
+  FolderOpen,
+  Bell,
+  Languages,
+  FileText,
+  Volume2,
+  VolumeX,
 } from "lucide";
 
 interface DiscoveredBuds {
   name: string;
   address: number;
   connected: boolean;
+  paired: boolean;
+  is_xiaomi: boolean;
+  cod: number;
   model: string | null;
 }
 
@@ -101,6 +113,14 @@ function renderIcons() {
       PhoneCall,
       Waves,
       SlidersHorizontal,
+      Settings,
+      Disc3,
+      FolderOpen,
+      Bell,
+      Languages,
+      FileText,
+      Volume2,
+      VolumeX,
     },
   });
 }
@@ -120,33 +140,64 @@ function setHeader(name: string, subtitle: string) {
   $("subtitle-text").textContent = subtitle;
 }
 
+let isConnected = false;
+
+const ALL_PAGES: PageName[] = [
+  "main",
+  "eq",
+  "gestures",
+  "effects",
+  "global-fx",
+  "settings",
+];
+
 function setView(connected: boolean) {
+  isConnected = connected;
+  const onGlobalPage =
+    currentPage === "global-fx" || currentPage === "settings";
   if (connected) {
-    // Only force the dashboard when we're coming from the picker/disconnected
-    // state — never while the user is browsing a sub-page.
     if (currentPage === null) showPage("main");
-  } else {
+  } else if (!onGlobalPage) {
     currentPage = null;
-    for (const p of ["main", "eq", "gestures", "effects"] as PageName[]) {
+    for (const p of ALL_PAGES) {
       $(`view-${p}`).classList.add("hidden");
     }
   }
-  $("picker-view").classList.toggle("hidden", connected);
+  $("picker-view").classList.toggle("hidden", connected || onGlobalPage);
 }
 
 /* ------------------------------ router ------------------------------ */
 
-type PageName = "main" | "eq" | "gestures" | "effects";
+type PageName =
+  | "main"
+  | "eq"
+  | "gestures"
+  | "effects"
+  | "global-fx"
+  | "settings";
 
 let currentPage: PageName | null = null;
 
 function showPage(name: PageName) {
   currentPage = name;
-  for (const p of ["main", "eq", "gestures", "effects"] as PageName[]) {
+  for (const p of ALL_PAGES) {
     $(`view-${p}`).classList.toggle("hidden", p !== name);
   }
+  $("picker-view").classList.add("hidden");
   // Re-render icons in case the page contains icon placeholders.
   renderIcons();
+}
+
+function goBack() {
+  if (isConnected) {
+    showPage("main");
+  } else {
+    currentPage = null;
+    for (const p of ALL_PAGES) {
+      $(`view-${p}`).classList.add("hidden");
+    }
+    $("picker-view").classList.remove("hidden");
+  }
 }
 
 const EQ_BANDS = [62, 125, 250, 500, 1000, 2000, 4000, 8000, 12000, 16000];
@@ -178,15 +229,6 @@ function buildEqBands() {
   updateEqPreview();
 }
 
-const EQ_PRESET_NAMES: Record<number, string> = {
-  21: "Balanced",
-  6: "Treble",
-  5: "Bass",
-  1: "Voice",
-  7: "Volume",
-  10: "Custom",
-};
-
 function updateEqPreview() {
   const line = $("eq-preview-line");
   if (!line) return;
@@ -203,13 +245,35 @@ function updateEqPreview() {
   line.setAttribute("points", pts);
 }
 
+let currentEqPreset: number | null = null;
+
+function eqPresetLabel(preset: number): string {
+  switch (preset) {
+    case 21:
+      return t(currentLang, "eq_balanced");
+    case 6:
+      return t(currentLang, "eq_treble");
+    case 5:
+      return t(currentLang, "eq_bass");
+    case 1:
+      return t(currentLang, "eq_voice");
+    case 7:
+      return t(currentLang, "eq_volume");
+    case 10:
+      return t(currentLang, "eq_custom");
+    default:
+      return `#${preset}`;
+  }
+}
+
 function setEqStateFact(preset: number | null) {
+  currentEqPreset = preset;
   const el = $("eq-state-fact");
   if (!el) return;
   el.textContent =
     preset === null
-      ? "Preset: —"
-      : `Preset: ${EQ_PRESET_NAMES[preset] ?? `code ${preset}`}`;
+      ? `${t(currentLang, "preset_prefix")}: –`
+      : `${t(currentLang, "preset_prefix")}: ${eqPresetLabel(preset)}`;
 }
 
 async function sendEqCurve() {
@@ -228,12 +292,14 @@ async function sendEqCurve() {
 }
 
 function setEqChip(preset: number | null) {
-  document.querySelectorAll<HTMLButtonElement>(".chip").forEach((chip) => {
-    chip.classList.toggle(
-      "active",
-      preset !== null && Number(chip.dataset.preset) === preset,
-    );
-  });
+  document
+    .querySelectorAll<HTMLButtonElement>("#view-eq .chip[data-preset]")
+    .forEach((chip) => {
+      chip.classList.toggle(
+        "active",
+        preset !== null && Number(chip.dataset.preset) === preset,
+      );
+    });
   // The custom curve panel shows only for the Custom preset.
   $("eq-panel").classList.toggle("hidden", preset !== 10);
   setEqStateFact(preset);
@@ -319,7 +385,7 @@ function renderBattery(
 }
 
 function renderHeroStatus() {
-  let status = "Connected";
+  let status = t(currentLang, "connected");
   if (currentFirmware) status += ` · v${currentFirmware}`;
   $("hero-status").textContent = status;
 }
@@ -333,56 +399,102 @@ const G_SINGLE = 4,
   G_LONG = 3;
 
 // Action values for the Buds 8 family.
-const TAP_ACTIONS: [number, string][] = [
-  [8, "None"],
-  [1, "Play / pause"],
-  [2, "Previous track"],
-  [3, "Next track"],
-  [4, "Volume up"],
-  [5, "Volume down"],
-];
-const LONG_ACTIONS: [number, string][] = [
-  [8, "None"],
-  [6, "Noise control"],
-  [0, "Voice assistant"],
-];
+const TAP_ACTION_IDS = [8, 1, 2, 3, 4, 5];
+const LONG_ACTION_IDS = [8, 6, 0];
+let lastGestureValues: number[] | null = null;
+
+function actionLabel(id: number): string {
+  return t(currentLang, `act_${id}`);
+}
+
+function closeAllGestureMenus() {
+  document.querySelectorAll<HTMLElement>(".g-picker.open").forEach((p) => {
+    p.classList.remove("open");
+  });
+}
+
+function setPickerValue(picker: HTMLElement, value: number) {
+  picker.dataset.value = String(value);
+  const label = picker.querySelector<HTMLElement>(".g-trigger-label");
+  if (label) label.textContent = actionLabel(value);
+  picker.querySelectorAll<HTMLButtonElement>(".g-option").forEach((opt) => {
+    opt.classList.toggle("active", Number(opt.dataset.val) === value);
+  });
+}
 
 function fillGestureSelects() {
-  document.querySelectorAll<HTMLSelectElement>(".gesture-select").forEach((sel) => {
-    const interaction = Number(sel.closest<HTMLElement>(".gesture-tile")!.dataset.interaction);
-    const actions = interaction === G_LONG ? LONG_ACTIONS : TAP_ACTIONS;
-    sel.innerHTML = actions
-      .map(([v, n]) => `<option value="${v}">${n}</option>`)
-      .join("");
-    sel.addEventListener("change", async () => {
-      try {
-        await invoke("set_gesture", {
-          interaction,
-          left: sel.dataset.side === "left",
-          value: Number(sel.value),
-        });
-      } catch (e) {
-        showError(String(e));
-      }
+  document.querySelectorAll<HTMLElement>(".g-picker").forEach((picker) => {
+    const interaction = Number(
+      picker.closest<HTMLElement>(".gesture-tile")!.dataset.interaction,
+    );
+    const actions = interaction === G_LONG ? LONG_ACTION_IDS : TAP_ACTION_IDS;
+    const currentVal = Number(picker.dataset.value ?? actions[0]);
+
+    picker.innerHTML = `
+      <button type="button" class="g-trigger">
+        <span class="g-trigger-label">${actionLabel(currentVal)}</span>
+        <span class="g-caret">▾</span>
+      </button>
+      <div class="g-menu">
+        ${actions
+          .map(
+            (v) =>
+              `<button type="button" class="g-option${v === currentVal ? " active" : ""}" data-val="${v}">${actionLabel(v)}</button>`,
+          )
+          .join("")}
+      </div>`;
+    picker.dataset.value = String(currentVal);
+
+    picker.querySelector<HTMLButtonElement>(".g-trigger")!.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const wasOpen = picker.classList.contains("open");
+      closeAllGestureMenus();
+      if (!wasOpen) picker.classList.add("open");
+    });
+
+    picker.querySelectorAll<HTMLButtonElement>(".g-option").forEach((opt) => {
+      opt.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const val = Number(opt.dataset.val);
+        setPickerValue(picker, val);
+        closeAllGestureMenus();
+        try {
+          await invoke("set_gesture", {
+            interaction,
+            left: picker.dataset.side === "left",
+            value: val,
+          });
+        } catch (err) {
+          showError(String(err));
+        }
+      });
     });
   });
+
+  if (!document.body.dataset.gMenuBound) {
+    document.body.dataset.gMenuBound = "1";
+    document.addEventListener("click", closeAllGestureMenus);
+  }
 }
 
 function renderGestures(g: number[] | null) {
   if (!g || g.length !== 8) return;
-  // single L/R, double L/R, triple L/R, long L/R
+  lastGestureValues = g;
   const map: Record<number, number[]> = {
     [G_SINGLE]: [g[0], g[1]],
     [G_DOUBLE]: [g[2], g[3]],
     [G_TRIPLE]: [g[4], g[5]],
     [G_LONG]: [g[6], g[7]],
   };
-  document.querySelectorAll<HTMLSelectElement>(".gesture-select").forEach((sel) => {
-    const interaction = Number(sel.closest<HTMLElement>(".gesture-tile")!.dataset.interaction);
+  document.querySelectorAll<HTMLElement>(".g-picker").forEach((picker) => {
+    const interaction = Number(
+      picker.closest<HTMLElement>(".gesture-tile")!.dataset.interaction,
+    );
     const pair = map[interaction];
     if (pair) {
-      sel.value = String(
-        sel.dataset.side === "left" ? pair[0] : pair[1],
+      setPickerValue(
+        picker,
+        picker.dataset.side === "left" ? pair[0] : pair[1],
       );
     }
   });
@@ -508,9 +620,10 @@ function renderState(state: DeviceState) {
   renderEffects(state);
 }
 
-function setConnected(model: string | null, subtitle = "Connected") {
+function setConnected(model: string | null, subtitle?: string) {
+  showError(null);
   currentModel = model;
-  setHeader(model ?? "Xiaomi Earbuds", subtitle);
+  setHeader(model ?? t(currentLang, "app_title"), subtitle ?? t(currentLang, "connected"));
   setView(true);
 }
 
@@ -518,7 +631,7 @@ function setDisconnected() {
   currentAnc = null;
   currentFirmware = null;
   currentModel = null;
-  setHeader("Xiaomi Earbuds", "Manage your earphones");
+  setHeader(t(currentLang, "app_title"), "");
   setView(false);
 }
 
@@ -526,56 +639,75 @@ function setDisconnected() {
 
 function openPicker() {
   $("picker-overlay").classList.remove("hidden");
-  void scan();
+  void scan(false);
 }
 
 function closePicker() {
   $("picker-overlay").classList.add("hidden");
 }
 
-async function scan() {
+async function scan(liveInquiry = false) {
   if (scanning) return;
   scanning = true;
   const btn = $("scan-btn") as HTMLButtonElement;
+  const nearbyBtn = $("scan-nearby-btn") as HTMLButtonElement | null;
   btn.disabled = true;
+  if (nearbyBtn) nearbyBtn.disabled = true;
   showError(null);
 
   const list = $("device-list");
   list.innerHTML = `
     <div class="picker-hint">
-      <i data-lucide="loader-circle" class="spin"></i> Scanning…
+      <i data-lucide="loader-circle" class="spin"></i> ${t(currentLang, "scanning")}
     </div>`;
   renderIcons();
 
   try {
-    const devices: DiscoveredBuds[] = await invoke("scan_buds");
+    const devices: DiscoveredBuds[] = await invoke("scan_buds", {
+      liveInquiry,
+    });
     if (devices.length === 0) {
-      list.innerHTML = `<div class="picker-hint">No buds found — wake them up and try again</div>`;
+      list.innerHTML = `<div class="picker-hint">${t(currentLang, "no_earbuds")}</div>`;
     } else {
       list.innerHTML = "";
       for (const d of devices) {
         const item = document.createElement("div");
         item.className = "device-item";
+        const typeLabel = d.is_xiaomi
+          ? (d.model ?? "Xiaomi / Redmi")
+          : t(currentLang, "generic_audio");
+        const stateLabel = d.connected
+          ? t(currentLang, "connected")
+          : d.paired
+            ? t(currentLang, "paired")
+            : t(currentLang, "unpaired");
+        const btnText = d.paired
+          ? t(currentLang, "connect")
+          : t(currentLang, "pair_connect");
         item.innerHTML = `
           <span class="list-icon"><i data-lucide="bluetooth-searching"></i></span>
           <div class="device-name"></div>
-          <button class="connect-btn">Connect</button>`;
+          <button class="connect-btn">${btnText}</button>`;
         item.querySelector(".device-name")!.innerHTML =
-          `<div>${d.name}</div><div class="device-sub">${d.model ?? "Unknown model"}${d.connected ? " · connected" : ""}</div>`;
+          `<div>${d.name}</div><div class="device-sub">${typeLabel} · ${stateLabel}</div>`;
         item.querySelector("button")!.addEventListener("click", async (e) => {
           const b = e.currentTarget as HTMLButtonElement;
           b.disabled = true;
           b.textContent = "…";
           showError(null);
-          setHeader(d.name, "Connecting…");
+          setHeader(d.name, t(currentLang, "connecting"));
           try {
-            await invoke("connect_buds", { address: d.address, name: d.name });
+            await invoke("connect_buds", {
+              address: d.address,
+              name: d.name,
+              isXiaomi: d.is_xiaomi,
+            });
             closePicker();
             void refreshState();
           } catch (err) {
             showError(String(err));
             b.disabled = false;
-            b.textContent = "Connect";
+            b.textContent = btnText;
           }
         });
         list.appendChild(item);
@@ -583,9 +715,10 @@ async function scan() {
       renderIcons();
     }
   } catch (e) {
-    list.innerHTML = `<div class="picker-hint">Scan failed: ${String(e)}</div>`;
+    list.innerHTML = `<div class="picker-hint">${t(currentLang, "err_scan")}: ${String(e)}</div>`;
   } finally {
     btn.disabled = false;
+    if (nearbyBtn) nearbyBtn.disabled = false;
     scanning = false;
   }
 }
@@ -602,7 +735,9 @@ async function refreshState() {
       setConnected(s.model);
       renderState(s.state);
     } else if (s.connected) {
-      setConnected(s.model, "Connecting…");
+      setConnected(s.model, t(currentLang, "connecting"));
+    } else {
+      setView(false);
     }
   } catch {
     /* ignore */
@@ -614,12 +749,27 @@ window.addEventListener("DOMContentLoaded", () => {
 
   $("scan-btn").addEventListener("click", openPicker);
   $("empty-scan-btn").addEventListener("click", openPicker);
+  $("scan-nearby-btn").addEventListener("click", () => void scan(true));
   $("picker-close").addEventListener("click", closePicker);
   document
     .querySelector(".overlay-backdrop")
     ?.addEventListener("click", closePicker);
 
   // Page navigation.
+  $("open-global-fx-btn").addEventListener("click", () => {
+    showPage("global-fx");
+    void loadAppSettingsAndApo();
+  });
+  $("open-settings-btn").addEventListener("click", () => {
+    showPage("settings");
+    void loadAppSettingsAndApo();
+  });
+  document.querySelectorAll<HTMLButtonElement>(".nav-global-fx").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      showPage("global-fx");
+      void loadAppSettingsAndApo();
+    });
+  });
   document.querySelectorAll<HTMLButtonElement>(".nav-eq").forEach((btn) => {
     btn.addEventListener("click", () => showPage("eq"));
   });
@@ -630,7 +780,7 @@ window.addEventListener("DOMContentLoaded", () => {
     btn.addEventListener("click", () => showPage("effects"));
   });
   document.querySelectorAll<HTMLButtonElement>(".back-btn").forEach((btn) => {
-    btn.addEventListener("click", () => showPage("main"));
+    btn.addEventListener("click", () => goBack());
   });
 
   document.querySelectorAll<HTMLButtonElement>(".anc-btn").forEach((btn) => {
@@ -646,26 +796,33 @@ window.addEventListener("DOMContentLoaded", () => {
     });
   });
 
-  document.querySelectorAll<HTMLButtonElement>(".chip").forEach((chip) => {
-    chip.addEventListener("click", async () => {
-      const preset = Number(chip.dataset.preset);
-      // Clicking the already-active Custom chip just toggles the panel.
-      if (preset === 10 && chip.classList.contains("active")) {
-        $("eq-panel").classList.toggle("hidden");
-        return;
-      }
-      try {
-        await invoke("set_eq_preset", { preset });
-        setEqChip(preset);
-      } catch (e) {
-        showError(String(e));
-      }
+  document
+    .querySelectorAll<HTMLButtonElement>("#view-eq .chip[data-preset]")
+    .forEach((chip) => {
+      chip.addEventListener("click", async () => {
+        const preset = Number(chip.dataset.preset);
+        // Clicking the already-active Custom chip just toggles the panel.
+        if (preset === 10 && chip.classList.contains("active")) {
+          $("eq-panel").classList.toggle("hidden");
+          return;
+        }
+        try {
+          await invoke("set_eq_preset", { preset });
+          setEqChip(preset);
+        } catch (e) {
+          showError(String(e));
+        }
+      });
     });
-  });
 
   buildEqBands();
   fillGestureSelects();
   wireEffects();
+  wireMainVolume();
+  wireGlobalFx();
+  wireAppSettings();
+  void loadAppSettingsAndApo();
+  void refreshMainVolume();
 
   $("disconnect-item").addEventListener("click", async () => {
     try {
@@ -679,25 +836,446 @@ window.addEventListener("DOMContentLoaded", () => {
     const e = ev.payload;
     switch (e.event) {
       case "connected":
-        $("hero-status").textContent = "Connecting…";
+        showError(null);
+        $("hero-status").textContent = t(currentLang, "connecting");
         break;
       case "authenticated":
+        showError(null);
         // State (model/firmware/battery) arrives via state_updated right after.
         setConnected(currentModel);
-        $("hero-status").textContent = "Connected";
+        renderHeroStatus();
         break;
       case "state_updated":
+        showError(null);
         if (e.state) renderState(e.state);
         break;
       case "disconnected":
         setDisconnected();
-        if (e.reason && e.reason !== "requested" && e.reason !== "closed") {
-          showError(`Disconnected: ${e.reason}`);
+        if (
+          e.reason &&
+          e.reason !== "requested" &&
+          e.reason !== "closed" &&
+          !e.reason.includes("socket closed by device")
+        ) {
+          showError(`${t(currentLang, "err_disconnected")}: ${e.reason}`);
         }
         break;
     }
   });
 
+  listen<ApoConfig>("apo-updated", (ev) => {
+    currentApoCfg = ev.payload;
+    renderApoUi();
+  });
+
+  window.addEventListener("focus", () => {
+    void refreshState();
+    void refreshMainVolume();
+  });
+
   void refreshState();
-  setInterval(refreshState, 4000);
+  setInterval(() => {
+    void refreshState();
+    void refreshMainVolume();
+  }, 2000);
 });
+
+/* -------------------- Global FX (Equalizer APO) --------------------- */
+
+interface ReverbPreset {
+  id: string;
+  label: string;
+  file_name: string;
+  default_main_gain: number;
+  default_send_gain: number;
+}
+
+interface ApoConfig {
+  apo_dir: string;
+  enabled: boolean;
+  preset_id: string | null;
+  custom_ir_path: string | null;
+  main_gain_pct: number;
+  send_gain_pct: number;
+  preamp_db: number;
+  device_scope: string;
+}
+
+interface ApoStatus {
+  installed: boolean;
+  apo_dir: string;
+  config_writable: boolean;
+  active_device_filter: string;
+  presets: ReverbPreset[];
+}
+
+interface AppSettingsPayload {
+  language: string;
+  auto_start: boolean;
+  start_minimized: boolean;
+  auto_connect: boolean;
+  show_popup: boolean;
+  apo: ApoConfig;
+}
+
+let currentLang: Lang = "en";
+let lastApoStatus: ApoStatus | null = null;
+
+function applyAppLanguage(lang: Lang) {
+  currentLang = lang;
+  applyDomI18n(lang);
+  if (isConnected) {
+    setHeader(currentModel ?? t(lang, "app_title"), t(lang, "connected"));
+    renderHeroStatus();
+  } else {
+    setHeader(t(lang, "app_title"), "");
+  }
+  setEqStateFact(currentEqPreset);
+  renderPickerStatus();
+  fillGestureSelects();
+  if (lastGestureValues) renderGestures(lastGestureValues);
+  if (lastApoStatus) {
+    renderApoStatus(lastApoStatus);
+  } else {
+    renderApoUi();
+  }
+}
+
+let currentApoCfg: ApoConfig = {
+  apo_dir: "",
+  enabled: false,
+  preset_id: null,
+  custom_ir_path: null,
+  main_gain_pct: 180,
+  send_gain_pct: 80,
+  preamp_db: -3.0,
+  device_scope: "auto",
+};
+let reverbPresets: ReverbPreset[] = [];
+
+function renderApoStatus(status: ApoStatus) {
+  lastApoStatus = status;
+  reverbPresets = status.presets;
+  const badge = $("apo-status-badge");
+  if (status.installed && status.config_writable) {
+    badge.textContent = `${t(currentLang, "ready")} · ${status.active_device_filter}`;
+    badge.className = "status-badge ok";
+  } else if (status.installed) {
+    badge.textContent = t(currentLang, "read_only");
+    badge.className = "status-badge warn";
+  } else {
+    badge.textContent = t(currentLang, "not_found");
+    badge.className = "status-badge err";
+  }
+
+  const list = $("reverb-preset-list");
+  list.innerHTML = "";
+  for (const p of reverbPresets) {
+    const btn = document.createElement("button");
+    btn.className = "chip reverb-chip";
+    btn.dataset.presetId = p.id;
+    btn.textContent = presetLabel(currentLang, p.id);
+    btn.addEventListener("click", () => {
+      if (currentApoCfg.preset_id === p.id && currentApoCfg.enabled) {
+        currentApoCfg.enabled = false;
+      } else {
+        currentApoCfg.preset_id = p.id;
+        currentApoCfg.enabled = true;
+        currentApoCfg.main_gain_pct = p.default_main_gain;
+        currentApoCfg.send_gain_pct = p.default_send_gain;
+      }
+      renderApoUi();
+      void saveAndApplyApo();
+    });
+    list.appendChild(btn);
+  }
+  renderApoUi();
+}
+
+function renderApoUi() {
+  ($("apo-dir-input") as HTMLInputElement).value = currentApoCfg.apo_dir;
+  const activeScope = currentApoCfg.device_scope === "all" ? "all" : "auto";
+  document
+    .querySelectorAll<HTMLButtonElement>("#apo-scope-toggle .seg-opt")
+    .forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.scope === activeScope);
+    });
+  ($("apo-enabled-toggle") as HTMLInputElement).checked = currentApoCfg.enabled;
+
+  ($("apo-main-gain") as HTMLInputElement).value = String(currentApoCfg.main_gain_pct);
+  $("apo-main-gain-val").textContent = `${currentApoCfg.main_gain_pct}%`;
+
+  ($("apo-send-gain") as HTMLInputElement).value = String(currentApoCfg.send_gain_pct);
+  $("apo-send-gain-val").textContent = `${currentApoCfg.send_gain_pct}%`;
+
+  ($("apo-preamp") as HTMLInputElement).value = String(currentApoCfg.preamp_db);
+  $("apo-preamp-val").textContent = `${currentApoCfg.preamp_db.toFixed(1)} dB`;
+
+  $("reverb-sliders").classList.toggle("disabled-block", !currentApoCfg.enabled);
+
+  document.querySelectorAll<HTMLButtonElement>(".reverb-chip").forEach((btn) => {
+    const active =
+      currentApoCfg.enabled && currentApoCfg.preset_id === btn.dataset.presetId;
+    btn.classList.toggle("active", active);
+  });
+
+  const customLabel = $("custom-ir-label");
+  if (currentApoCfg.custom_ir_path) {
+    const parts = currentApoCfg.custom_ir_path.split(/[\\/]/);
+    customLabel.textContent = parts[parts.length - 1] || currentApoCfg.custom_ir_path;
+  } else {
+    customLabel.textContent = "";
+  }
+
+  const note = document.getElementById("global-fx-note");
+  if (note) {
+    if (!currentApoCfg.enabled) {
+      note.textContent = t(currentLang, "off");
+    } else {
+      note.textContent = presetLabel(currentLang, currentApoCfg.preset_id);
+    }
+  }
+}
+
+async function saveAndApplyApo() {
+  showError(null);
+  try {
+    const status = await invoke<ApoStatus>("update_apo_config", {
+      apoCfg: currentApoCfg,
+    });
+    renderApoStatus(status);
+  } catch (e) {
+    showError(`${t(currentLang, "err_reverb")}: ${String(e)}`);
+  }
+}
+
+function wireGlobalFx() {
+  $("apo-enabled-toggle").addEventListener("change", (e) => {
+    currentApoCfg.enabled = (e.currentTarget as HTMLInputElement).checked;
+    if (currentApoCfg.enabled && !currentApoCfg.preset_id) {
+      currentApoCfg.preset_id = "s2_r4_bd";
+    }
+    renderApoUi();
+    void saveAndApplyApo();
+  });
+
+  $("apo-dir-input").addEventListener("change", (e) => {
+    currentApoCfg.apo_dir = (e.currentTarget as HTMLInputElement).value.trim();
+    void saveAndApplyApo();
+  });
+
+  document
+    .querySelectorAll<HTMLButtonElement>("#apo-scope-toggle .seg-opt")
+    .forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const next = btn.dataset.scope === "all" ? "all" : "auto";
+        if (currentApoCfg.device_scope === next) return;
+        currentApoCfg.device_scope = next;
+        renderApoUi();
+        void saveAndApplyApo();
+      });
+    });
+
+  const bindRange = (
+    id: string,
+    onInput: (val: number) => void,
+  ) => {
+    const el = $(id) as HTMLInputElement;
+    el.addEventListener("input", () => {
+      onInput(Number(el.value));
+      renderApoUi();
+    });
+    el.addEventListener("change", () => {
+      onInput(Number(el.value));
+      void saveAndApplyApo();
+    });
+  };
+
+  bindRange("apo-main-gain", (v) => {
+    currentApoCfg.main_gain_pct = Math.round(v);
+  });
+  bindRange("apo-send-gain", (v) => {
+    currentApoCfg.send_gain_pct = Math.round(v);
+  });
+  bindRange("apo-preamp", (v) => {
+    currentApoCfg.preamp_db = v;
+  });
+
+  $("pick-custom-ir-btn").addEventListener("click", async () => {
+    try {
+      const path = await invoke<string | null>("pick_custom_ir");
+      if (path) {
+        currentApoCfg.custom_ir_path = path;
+        currentApoCfg.preset_id = "custom";
+        currentApoCfg.enabled = true;
+        renderApoUi();
+        await saveAndApplyApo();
+      }
+    } catch (e) {
+      showError(String(e));
+    }
+  });
+}
+
+/* -------------------------- Main Volume ----------------------------- */
+
+interface VolumeState {
+  level: number;
+  muted: boolean;
+}
+
+let draggingMainVol = false;
+
+function renderMainVolume(v: VolumeState) {
+  if (!draggingMainVol) {
+    ($("main-vol-slider") as HTMLInputElement).value = String(v.level);
+  }
+  $("main-vol-val").textContent = `${v.level}%`;
+  const btn = $("main-vol-mute");
+  const isMuted = v.muted || v.level === 0;
+  btn.classList.toggle("muted", isMuted);
+  btn.innerHTML = `<i data-lucide="${isMuted ? "volume-x" : "volume-2"}"></i>`;
+  renderIcons();
+}
+
+async function refreshMainVolume() {
+  if (draggingMainVol) return;
+  try {
+    const v = await invoke<VolumeState>("get_volume");
+    renderMainVolume(v);
+  } catch {
+    /* ignore */
+  }
+}
+
+function wireMainVolume() {
+  const slider = $("main-vol-slider") as HTMLInputElement;
+  slider.addEventListener("pointerdown", () => {
+    draggingMainVol = true;
+  });
+  const endDrag = () => {
+    draggingMainVol = false;
+  };
+  slider.addEventListener("pointerup", endDrag);
+  slider.addEventListener("pointercancel", endDrag);
+  slider.addEventListener("input", () => {
+    const level = Number(slider.value);
+    $("main-vol-val").textContent = `${level}%`;
+    void invoke<VolumeState>("set_volume", { level })
+      .then((v) => {
+        $("main-vol-mute").classList.toggle("muted", v.muted || v.level === 0);
+      })
+      .catch(() => {});
+  });
+  slider.addEventListener("change", () => {
+    draggingMainVol = false;
+    void refreshMainVolume();
+  });
+  $("main-vol-mute").addEventListener("click", () => {
+    void invoke<VolumeState>("toggle_mute")
+      .then(renderMainVolume)
+      .catch(() => {});
+  });
+}
+
+/* -------------------------- App Settings ---------------------------- */
+
+function renderLangToggle(lang: Lang) {
+  document.querySelectorAll<HTMLButtonElement>("#set-language .seg-opt").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.lang === lang);
+  });
+}
+
+function renderPickerStatus() {
+  const autoOn = ($("set-auto-connect") as HTMLInputElement | null)?.checked ?? true;
+  const pill = document.getElementById("picker-status-pill");
+  const txt = document.getElementById("picker-status-text");
+  if (pill) pill.classList.toggle("idle", !autoOn);
+  if (txt) {
+    txt.textContent = autoOn
+      ? t(currentLang, "waiting_buds")
+      : t(currentLang, "not_connected_hint");
+  }
+}
+
+async function saveAppSettings() {
+  showError(null);
+  renderPickerStatus();
+  try {
+    await invoke("update_app_settings", {
+      input: {
+        language: currentLang,
+        auto_start: ($("set-autostart") as HTMLInputElement).checked,
+        start_minimized: ($("set-start-minimized") as HTMLInputElement).checked,
+        auto_connect: ($("set-auto-connect") as HTMLInputElement).checked,
+        show_popup: ($("set-show-popup") as HTMLInputElement).checked,
+      },
+    });
+  } catch (e) {
+    showError(`${t(currentLang, "err_settings")}: ${String(e)}`);
+  }
+}
+
+function wireAppSettings() {
+  document.querySelectorAll<HTMLButtonElement>("#set-language .seg-opt").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const lang = normalizeLang(btn.dataset.lang);
+      if (lang === currentLang) return;
+      renderLangToggle(lang);
+      applyAppLanguage(lang);
+      void saveAppSettings();
+    });
+  });
+
+  for (const id of [
+    "set-autostart",
+    "set-start-minimized",
+    "set-auto-connect",
+    "set-show-popup",
+  ]) {
+    $(id).addEventListener("change", () => void saveAppSettings());
+  }
+
+  $("export-log-btn").addEventListener("click", async () => {
+    const btn = $("export-log-btn") as HTMLButtonElement;
+    btn.disabled = true;
+    btn.textContent = "…";
+    try {
+      const path = await invoke<string>("export_diagnostics");
+      btn.title = path;
+      btn.textContent = t(currentLang, "exported_ok");
+      window.setTimeout(() => {
+        btn.textContent = t(currentLang, "export_btn");
+      }, 2400);
+    } catch (e) {
+      showError(String(e));
+      btn.textContent = t(currentLang, "export_btn");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+
+async function loadAppSettingsAndApo() {
+  try {
+    const [settings, apoStatus] = await Promise.all([
+      invoke<AppSettingsPayload>("get_app_settings"),
+      invoke<ApoStatus>("get_apo_status"),
+    ]);
+    const lang = normalizeLang(settings.language);
+    renderLangToggle(lang);
+    ($("set-autostart") as HTMLInputElement).checked = settings.auto_start;
+    ($("set-start-minimized") as HTMLInputElement).checked =
+      settings.start_minimized;
+    ($("set-auto-connect") as HTMLInputElement).checked = settings.auto_connect;
+    ($("set-show-popup") as HTMLInputElement).checked = settings.show_popup;
+    currentApoCfg = settings.apo;
+    if (!currentApoCfg.apo_dir && apoStatus.apo_dir) {
+      currentApoCfg.apo_dir = apoStatus.apo_dir;
+    }
+    lastApoStatus = apoStatus;
+    applyAppLanguage(lang);
+  } catch {
+    /* ignore */
+  }
+}

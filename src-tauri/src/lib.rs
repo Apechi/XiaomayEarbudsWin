@@ -1,23 +1,299 @@
+pub mod apo;
+pub mod autostart;
 pub mod bt;
 pub mod config;
+pub mod logger;
 mod manager;
+pub mod volume;
 
-use manager::{ConnectionManager, ConnState};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+
+use manager::{ConnState, ConnectionManager};
+use serde::{Deserialize, Serialize};
 use tauri::{
-    AppHandle, Emitter, Manager, State,
-    menu::{Menu, MenuItem},
+    menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, Size, State,
+    WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
 
 use bt::protocol::AncMode;
 
 pub struct AppState {
     pub manager: ConnectionManager,
+    pub config: Mutex<config::AppConfig>,
+    pub connected_device_name: Mutex<Option<String>>,
+    pub manual_disconnect_addr: Mutex<Option<u64>>,
+    pub popup_shown_for_session: AtomicBool,
+    pub popup_pinned: AtomicBool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AppSettingsPayload {
+    pub language: String,
+    pub auto_start: bool,
+    pub start_minimized: bool,
+    pub auto_connect: bool,
+    pub show_popup: bool,
+    pub apo: config::ApoConfig,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct UpdateAppSettingsInput {
+    pub language: String,
+    pub auto_start: bool,
+    pub start_minimized: bool,
+    pub auto_connect: bool,
+    pub show_popup: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FlyoutPayload {
+    pub language: String,
+    pub name: String,
+    pub model: Option<String>,
+    pub left: Option<u8>,
+    pub right: Option<u8>,
+    pub case: Option<u8>,
+    pub left_charging: bool,
+    pub right_charging: bool,
+    pub case_charging: bool,
+    pub anc_mode: Option<u8>,
+    pub connected: bool,
+    pub volume: u8,
+    pub muted: bool,
+    pub reverb_enabled: bool,
+    pub reverb_preset_id: Option<String>,
+    pub mode: String, // "auto" | "hover" | "pinned"
+}
+
+fn build_flyout_payload(app: &AppHandle, mode: &str, preview_if_disconnected: bool) -> FlyoutPayload {
+    let st = app.state::<AppState>();
+    let conn = st.manager.state();
+    let vol = volume::get_volume().unwrap_or(volume::VolumeState {
+        level: 50,
+        muted: false,
+    });
+    let (language, apo_cfg) = st
+        .config
+        .lock()
+        .map(|c| (c.language.clone(), c.apo.clone()))
+        .unwrap_or_else(|_| ("en".to_string(), config::ApoConfig::default()));
+
+    if conn.authenticated {
+        let dev_name = st
+            .connected_device_name
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+            .or_else(|| conn.model.clone())
+            .unwrap_or_else(|| "Xiaomi Earbuds".to_string());
+        FlyoutPayload {
+            language,
+            name: dev_name,
+            model: conn.model,
+            left: conn.state.battery.left,
+            right: conn.state.battery.right,
+            case: conn.state.battery.case,
+            left_charging: conn.state.battery.left_charging,
+            right_charging: conn.state.battery.right_charging,
+            case_charging: conn.state.battery.case_charging,
+            anc_mode: conn.state.anc_mode,
+            connected: true,
+            volume: vol.level,
+            muted: vol.muted,
+            reverb_enabled: apo_cfg.enabled,
+            reverb_preset_id: apo_cfg.preset_id,
+            mode: mode.to_string(),
+        }
+    } else if preview_if_disconnected {
+        FlyoutPayload {
+            language,
+            name: "REDMI Buds 8".to_string(),
+            model: Some("Redmi Buds".to_string()),
+            left: Some(90),
+            right: Some(85),
+            case: Some(72),
+            left_charging: false,
+            right_charging: false,
+            case_charging: true,
+            anc_mode: Some(1),
+            connected: false,
+            volume: vol.level,
+            muted: vol.muted,
+            reverb_enabled: apo_cfg.enabled,
+            reverb_preset_id: apo_cfg.preset_id,
+            mode: mode.to_string(),
+        }
+    } else {
+        FlyoutPayload {
+            language,
+            name: String::new(),
+            model: None,
+            left: None,
+            right: None,
+            case: None,
+            left_charging: false,
+            right_charging: false,
+            case_charging: false,
+            anc_mode: None,
+            connected: false,
+            volume: vol.level,
+            muted: vol.muted,
+            reverb_enabled: apo_cfg.enabled,
+            reverb_preset_id: apo_cfg.preset_id,
+            mode: mode.to_string(),
+        }
+    }
+}
+
+fn connect_internal(app: &AppHandle, address: u64, name: String) -> Result<bool, String> {
+    let state = app.state::<AppState>();
+    let event_app = app.clone();
+    let name_for_save = name.clone();
+
+    state
+        .manager
+        .connect(address, &name, move |event| {
+            let st = event_app.state::<AppState>();
+            match &event {
+                bt::session::SessionEvent::Authenticated => {
+                    config::save_last_device(&config::LastDevice {
+                        address,
+                        name: name_for_save.clone(),
+                    });
+                    if let Ok(mut dev) = st.connected_device_name.lock() {
+                        *dev = Some(name_for_save.clone());
+                    }
+                    if let Ok(mut manual) = st.manual_disconnect_addr.lock() {
+                        if *manual == Some(address) {
+                            *manual = None;
+                        }
+                    }
+                    st.popup_shown_for_session.store(false, Ordering::SeqCst);
+
+                    if let Ok(cfg) = st.config.lock() {
+                        if cfg.apo.enabled && cfg.apo.device_scope == "auto" {
+                            let _ = apo::apply_apo_config(
+                                &event_app,
+                                &cfg.apo,
+                                Some(name_for_save.as_str()),
+                            );
+                        }
+                    }
+                }
+                bt::session::SessionEvent::StateUpdated { .. } => {
+                    let show_popup = st.config.lock().map(|c| c.show_popup).unwrap_or(true);
+                    if show_popup && !st.popup_shown_for_session.swap(true, Ordering::SeqCst) {
+                        let payload = build_flyout_payload(&event_app, "auto", false);
+                        let popup_app = event_app.clone();
+                        let _ = event_app.run_on_main_thread(move || {
+                            let _ = show_flyout_window(&popup_app, payload, false);
+                        });
+                    }
+                }
+                bt::session::SessionEvent::Disconnected { .. } => {
+                    if let Ok(mut dev) = st.connected_device_name.lock() {
+                        *dev = None;
+                    }
+                    st.popup_shown_for_session.store(false, Ordering::SeqCst);
+                }
+                _ => {}
+            }
+            update_tray_battery(&event_app, &event);
+            let _ = event_app.emit("buds-event", event);
+        })
+}
+
+/// Anchor the Win11 Quick Flyout strictly to the bottom-right corner above the taskbar,
+/// clamped within the primary monitor's work area across all DPI scales.
+fn position_flyout_bottom_right(win: &WebviewWindow, logical_w: f64, logical_h: f64) {
+    let Ok(Some(monitor)) = win.primary_monitor() else {
+        return;
+    };
+    let scale = monitor.scale_factor();
+    let work = monitor.work_area();
+    let work_left = work.position.x;
+    let work_top = work.position.y;
+    let work_right = work_left + work.size.width as i32;
+    let work_bottom = work_top + work.size.height as i32;
+
+    let actual_size = win.outer_size().unwrap_or_else(|_| {
+        PhysicalSize::new((logical_w * scale) as u32, (logical_h * scale) as u32)
+    });
+    let w = (actual_size.width as i32).max((logical_w * scale).round() as i32);
+    let h = (actual_size.height as i32).max((logical_h * scale).round() as i32);
+    let margin = (12.0 * scale).round() as i32;
+
+    let min_x = work_left + margin;
+    let max_x = (work_right - w - margin).max(min_x);
+    let min_y = work_top + margin;
+    let max_y = (work_bottom - h - margin).max(min_y);
+
+    let x = max_x.clamp(min_x, max_x);
+    let y = max_y.clamp(min_y, max_y);
+    let _ = win.set_position(PhysicalPosition::new(x, y));
+}
+
+fn show_flyout_window(
+    app: &AppHandle,
+    payload: FlyoutPayload,
+    focus: bool,
+) -> Result<(), String> {
+    const FLYOUT_W: f64 = 328.0;
+    const FLYOUT_H: f64 = 258.0;
+
+    let st = app.state::<AppState>();
+    st.popup_pinned
+        .store(payload.mode == "pinned", Ordering::SeqCst);
+
+    let win = if let Some(existing) = app.get_webview_window("popup") {
+        existing
+    } else {
+        WebviewWindowBuilder::new(app, "popup", WebviewUrl::App("popup.html".into()))
+            .title("Xiaomi Earbuds")
+            .inner_size(FLYOUT_W, FLYOUT_H)
+            .resizable(false)
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .visible(false)
+            .build()
+            .map_err(|e| format!("Failed to create flyout window: {e}"))?
+    };
+
+    let _ = win.set_size(Size::Logical(LogicalSize::new(FLYOUT_W, FLYOUT_H)));
+    position_flyout_bottom_right(&win, FLYOUT_W, FLYOUT_H);
+
+    // Explicitly bring to top layer above taskbar and other windows.
+    let _ = win.set_always_on_top(true);
+    let _ = win.show();
+    position_flyout_bottom_right(&win, FLYOUT_W, FLYOUT_H);
+
+    if focus {
+        let _ = win.set_focus();
+    }
+    let _ = win.emit("popup-data", &payload);
+
+    let app_clone = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        if let Some(w) = app_clone.get_webview_window("popup") {
+            let _ = w.emit("popup-data", &payload);
+        }
+    });
+    Ok(())
 }
 
 #[tauri::command]
-fn scan_buds(state: State<AppState>) -> Result<Vec<manager::DiscoveredBuds>, String> {
-    state.manager.scan()
+fn scan_buds(
+    state: State<AppState>,
+    live_inquiry: Option<bool>,
+) -> Result<Vec<manager::DiscoveredBuds>, String> {
+    state.manager.scan_with_inquiry(live_inquiry.unwrap_or(false))
 }
 
 #[tauri::command]
@@ -26,24 +302,35 @@ fn connect_buds(
     state: State<AppState>,
     address: u64,
     name: String,
+    is_xiaomi: Option<bool>,
 ) -> Result<(), String> {
-    let event_app = app.clone();
-    let name_for_save = name.clone();
-    match state.manager.connect(address, &name, move |event| {
-        // Remember the device once authentication succeeds (for auto-reconnect).
-        if matches!(event, bt::session::SessionEvent::Authenticated) {
-            config::save_last_device(&config::LastDevice {
-                address,
-                name: name_for_save.clone(),
-            });
+    if let Ok(mut manual) = state.manual_disconnect_addr.lock() {
+        *manual = None;
+    }
+
+    // Attempt in-app pairing & A2DP audio activation if needed.
+    if let Err(e) = bt::discovery::pair_and_connect_audio(address) {
+        logger::log("connect", format!("pair_and_connect_audio note: {e}"));
+    }
+
+    let xiaomi = is_xiaomi.unwrap_or_else(|| bt::discovery::is_xiaomi_name(&name));
+    if !xiaomi {
+        // Generic Bluetooth audio device: audio profile activated, update APO scope if auto.
+        if let Ok(mut dev) = state.connected_device_name.lock() {
+            *dev = Some(name.clone());
         }
-        update_tray_battery(&event_app, &event);
-        let _ = event_app.emit("buds-event", event);
-    }) {
+        if let Ok(cfg) = state.config.lock() {
+            if cfg.apo.enabled && cfg.apo.device_scope == "auto" {
+                let _ = apo::apply_apo_config(&app, &cfg.apo, Some(name.as_str()));
+            }
+        }
+        logger::log("connect", format!("Generic audio device connected: {name}"));
+        return Ok(());
+    }
+
+    match connect_internal(&app, address, name) {
         Ok(true) => Ok(()),
         Ok(false) => {
-            // Already connected to this device: re-emit the current state so
-            // the UI settles back to the connected view.
             let s = state.manager.state();
             let _ = app.emit(
                 "buds-event",
@@ -56,7 +343,64 @@ fn connect_buds(
 }
 
 #[tauri::command]
+fn export_diagnostics(state: State<AppState>) -> Result<String, String> {
+    let mut lines = Vec::new();
+    lines.push("=== Xiaomi Earbuds Desktop Diagnostics ===".to_string());
+    lines.push(format!("Config path: {}", config::config_path().display()));
+
+    let cfg = state.config.lock().unwrap().clone();
+    let dev = state.connected_device_name.lock().unwrap().clone();
+    let apo_status = apo::get_status(&cfg.apo, dev.as_deref());
+    lines.push(format!(
+        "APO: installed={} writable={} dir='{}' filter='{}' enabled={} preset={:?}",
+        apo_status.installed,
+        apo_status.config_writable,
+        apo_status.apo_dir,
+        apo_status.active_device_filter,
+        cfg.apo.enabled,
+        cfg.apo.preset_id
+    ));
+    lines.push(String::new());
+
+    lines.push("=== Bluetooth Audio Devices ===".to_string());
+    match bt::discovery::scan_devices(false) {
+        Ok(devices) => {
+            if devices.is_empty() {
+                lines.push("<none found>".to_string());
+            }
+            for d in devices {
+                lines.push(format!(
+                    "- name='{}' addr={:012X} connected={} paired={} xiaomi={} cod=0x{:06X}",
+                    d.name, d.address, d.connected, d.paired, d.is_xiaomi, d.cod
+                ));
+                if d.is_xiaomi || d.connected {
+                    let svcs = bt::discovery::probe_all_rfcomm_services(d.address);
+                    for s in svcs {
+                        lines.push(format!("    RFCOMM: {s}"));
+                    }
+                }
+            }
+        }
+        Err(e) => lines.push(format!("scan error: {e}")),
+    }
+
+    lines.push(String::new());
+    lines.push("=== Runtime Log ===".to_string());
+    lines.extend(logger::dump_lines());
+
+    let report = lines.join("\r\n");
+    logger::write_diagnostics_file(&report)
+}
+
+#[tauri::command]
 fn disconnect_buds(state: State<AppState>) -> Result<(), String> {
+    if let Ok(cfg) = state.config.lock() {
+        if let Some(last) = &cfg.last_device {
+            if let Ok(mut manual) = state.manual_disconnect_addr.lock() {
+                *manual = Some(last.address);
+            }
+        }
+    }
     state.manager.disconnect()
 }
 
@@ -101,9 +445,163 @@ fn connection_state(state: State<AppState>) -> ConnState {
     state.manager.state()
 }
 
-/// Keep the tray tooltip showing live battery: "L 69% | R 20% | Case 50%".
+#[tauri::command]
+fn get_volume() -> Result<volume::VolumeState, String> {
+    volume::get_volume()
+}
+
+#[tauri::command]
+fn set_volume(level: u8) -> Result<volume::VolumeState, String> {
+    volume::set_volume(level)
+}
+
+#[tauri::command]
+fn toggle_mute() -> Result<volume::VolumeState, String> {
+    volume::toggle_mute()
+}
+
+#[tauri::command]
+fn toggle_reverb(app: AppHandle, state: State<AppState>) -> Result<config::ApoConfig, String> {
+    let dev = state.connected_device_name.lock().ok().and_then(|g| g.clone());
+    let next_apo = {
+        let mut cfg = state.config.lock().unwrap();
+        cfg.apo.enabled = !cfg.apo.enabled;
+        if cfg.apo.enabled && cfg.apo.preset_id.is_none() {
+            cfg.apo.preset_id = Some("s2_r4_bd".to_string());
+        }
+        apo::apply_apo_config(&app, &cfg.apo, dev.as_deref())?;
+        config::save_config(&cfg);
+        cfg.apo.clone()
+    };
+    let _ = app.emit("apo-updated", &next_apo);
+    Ok(next_apo)
+}
+
+#[tauri::command]
+fn get_app_settings(state: State<AppState>) -> AppSettingsPayload {
+    let cfg = state.config.lock().unwrap().clone();
+    AppSettingsPayload {
+        language: cfg.language,
+        auto_start: autostart::is_autostart_enabled(),
+        start_minimized: cfg.start_minimized,
+        auto_connect: cfg.auto_connect,
+        show_popup: cfg.show_popup,
+        apo: cfg.apo,
+    }
+}
+
+#[tauri::command]
+fn update_app_settings(
+    app: AppHandle,
+    state: State<AppState>,
+    input: UpdateAppSettingsInput,
+) -> Result<AppSettingsPayload, String> {
+    autostart::set_autostart(input.auto_start)?;
+    let lang = if input.language == "zh" { "zh" } else { "en" }.to_string();
+    let payload = {
+        let mut cfg = state.config.lock().unwrap();
+        cfg.language = lang.clone();
+        cfg.start_minimized = input.start_minimized;
+        cfg.auto_connect = input.auto_connect;
+        cfg.show_popup = input.show_popup;
+        config::save_config(&cfg);
+        AppSettingsPayload {
+            language: cfg.language.clone(),
+            auto_start: autostart::is_autostart_enabled(),
+            start_minimized: cfg.start_minimized,
+            auto_connect: cfg.auto_connect,
+            show_popup: cfg.show_popup,
+            apo: cfg.apo.clone(),
+        }
+    };
+    if let Some(tray) = app.tray_by_id("main-tray") {
+        if let Ok(menu) = build_tray_menu(&app, &lang) {
+            let _ = tray.set_menu(Some(menu));
+        }
+        let conn = state.manager.state();
+        if conn.authenticated {
+            update_tray_battery(
+                &app,
+                &bt::session::SessionEvent::StateUpdated { state: conn.state },
+            );
+        } else {
+            let _ = tray.set_tooltip(Some(if lang == "zh" {
+                "小米耳机"
+            } else {
+                "Xiaomi Earbuds"
+            }));
+        }
+    }
+    let _ = app.emit("lang-updated", &lang);
+    Ok(payload)
+}
+
+#[tauri::command]
+fn get_apo_status(state: State<AppState>) -> apo::ApoStatus {
+    let cfg = state.config.lock().unwrap().clone();
+    let dev = state.connected_device_name.lock().unwrap().clone();
+    apo::get_status(&cfg.apo, dev.as_deref())
+}
+
+#[tauri::command]
+fn update_apo_config(
+    app: AppHandle,
+    state: State<AppState>,
+    apo_cfg: config::ApoConfig,
+) -> Result<apo::ApoStatus, String> {
+    let dev = state.connected_device_name.lock().unwrap().clone();
+    apo::apply_apo_config(&app, &apo_cfg, dev.as_deref())?;
+    {
+        let mut cfg = state.config.lock().unwrap();
+        cfg.apo = apo_cfg.clone();
+        config::save_config(&cfg);
+    }
+    let _ = app.emit("apo-updated", &apo_cfg);
+    Ok(apo::get_status(&apo_cfg, dev.as_deref()))
+}
+
+#[tauri::command]
+fn pick_custom_ir() -> Result<Option<String>, String> {
+    apo::pick_wav_file()
+}
+
+#[tauri::command]
+fn show_popup_now(app: AppHandle) -> Result<(), String> {
+    let payload = build_flyout_payload(&app, "auto", true);
+    show_flyout_window(&app, payload, false)
+}
+
+#[tauri::command]
+fn hide_popup(app: AppHandle) {
+    app.state::<AppState>()
+        .popup_pinned
+        .store(false, Ordering::SeqCst);
+    if let Some(w) = app.get_webview_window("popup") {
+        let _ = w.hide();
+    }
+}
+
+#[tauri::command]
+fn show_main_window(app: AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+    if let Some(p) = app.get_webview_window("popup") {
+        let _ = p.hide();
+    }
+}
+
 fn update_tray_battery(app: &AppHandle, event: &bt::session::SessionEvent) {
     use bt::session::SessionEvent;
+
+    let zh = app
+        .state::<AppState>()
+        .config
+        .lock()
+        .map(|c| c.language == "zh")
+        .unwrap_or(false);
 
     let tooltip = match event {
         SessionEvent::StateUpdated { state } => {
@@ -111,23 +609,38 @@ fn update_tray_battery(app: &AppHandle, event: &bt::session::SessionEvent) {
                 match v {
                     Some(p) => {
                         if ch {
-                            format!("{p}% (charging)")
+                            format!("{p}% ⚡")
                         } else {
                             format!("{p}%")
                         }
                     }
-                    None => "-".to_string(),
+                    None => "–".to_string(),
                 }
             };
             let b = &state.battery;
-            format!(
-                "Xiaomi Earbuds\nL {} | R {} | Case {}",
-                fmt(b.left, b.left_charging),
-                fmt(b.right, b.right_charging),
-                fmt(b.case, b.case_charging)
-            )
+            if zh {
+                format!(
+                    "小米耳机\n左耳 {} · 右耳 {} · 充电盒 {}",
+                    fmt(b.left, b.left_charging),
+                    fmt(b.right, b.right_charging),
+                    fmt(b.case, b.case_charging)
+                )
+            } else {
+                format!(
+                    "Xiaomi Earbuds\nL {} · R {} · Case {}",
+                    fmt(b.left, b.left_charging),
+                    fmt(b.right, b.right_charging),
+                    fmt(b.case, b.case_charging)
+                )
+            }
         }
-        SessionEvent::Disconnected { .. } => "Xiaomi Earbuds\nNot connected".to_string(),
+        SessionEvent::Disconnected { .. } => {
+            if zh {
+                "小米耳机".to_string()
+            } else {
+                "Xiaomi Earbuds".to_string()
+            }
+        }
         _ => return,
     };
     if let Some(tray) = app.tray_by_id("main-tray") {
@@ -135,53 +648,150 @@ fn update_tray_battery(app: &AppHandle, event: &bt::session::SessionEvent) {
     }
 }
 
-/// Try to reconnect to the last device in the background; emits normal
-/// buds-events so the UI reflects progress.
-fn auto_reconnect(app: AppHandle) {
-    if let Some(dev) = config::load_last_device() {
-        let event_app = app.clone();
-        let _ = app
-            .state::<AppState>()
-            .manager
-            .connect(dev.address, &dev.name, move |event| {
-                update_tray_battery(&event_app, &event);
-                let _ = event_app.emit("buds-event", event);
-            });
+/// Only auto-connect when Windows Bluetooth reports the earbuds as connected,
+/// avoiding phantom RFCOMM-only connections when A2DP audio isn't connected.
+fn start_auto_connect_watcher(app: AppHandle) {
+    loop {
+        let st = app.state::<AppState>();
+        let enabled = st.config.lock().map(|c| c.auto_connect).unwrap_or(true);
+        if enabled && !st.manager.is_active() {
+            if let Ok(devices) = st.manager.scan() {
+                if let Ok(mut manual) = st.manual_disconnect_addr.lock() {
+                    if let Some(addr) = *manual {
+                        let still_bt = devices.iter().any(|d| d.address == addr && d.connected);
+                        if !still_bt {
+                            *manual = None;
+                        }
+                    }
+                }
+                let suppressed = st.manual_disconnect_addr.lock().ok().and_then(|g| *g);
+                if let Some(target) = devices
+                    .into_iter()
+                    .find(|d| d.is_xiaomi && d.connected && Some(d.address) != suppressed)
+                {
+                    let _ = connect_internal(&app, target.address, target.name);
+                }
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_secs(5));
     }
 }
 
-fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
-    let show = MenuItem::with_id(app, "show", "Show Xiaomi Earbuds", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &quit])?;
+fn build_tray_menu(app: &AppHandle, lang: &str) -> tauri::Result<Menu<tauri::Wry>> {
+    let zh = lang == "zh";
+    let show = MenuItem::with_id(app, "show", if zh { "打开主界面" } else { "Open" }, true, None::<&str>)?;
+    let sep1 = PredefinedMenuItem::separator(app)?;
+    let anc_on = MenuItem::with_id(app, "anc-1", if zh { "降噪模式" } else { "Noise Cancellation" }, true, None::<&str>)?;
+    let anc_trans = MenuItem::with_id(app, "anc-2", if zh { "通透模式" } else { "Transparency" }, true, None::<&str>)?;
+    let anc_off = MenuItem::with_id(app, "anc-0", if zh { "关闭降噪" } else { "ANC Off" }, true, None::<&str>)?;
+    let sep2 = PredefinedMenuItem::separator(app)?;
+    let toggle_fx = MenuItem::with_id(app, "toggle-fx", if zh { "全局混响" } else { "Global Reverb" }, true, None::<&str>)?;
+    let sep3 = PredefinedMenuItem::separator(app)?;
+    let quit = MenuItem::with_id(app, "quit", if zh { "退出" } else { "Quit" }, true, None::<&str>)?;
+
+    Menu::with_items(
+        app,
+        &[
+            &show, &sep1, &anc_on, &anc_trans, &anc_off, &sep2, &toggle_fx, &sep3, &quit,
+        ],
+    )
+}
+
+fn setup_tray(app: &AppHandle, lang: &str) -> tauri::Result<()> {
+    let menu = build_tray_menu(app, lang)?;
 
     TrayIconBuilder::with_id("main-tray")
         .icon(app.default_window_icon().unwrap().clone())
-        .tooltip("Xiaomi Earbuds Desktop")
+        .tooltip("Xiaomi Earbuds")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "show" => {
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.show();
+                    let _ = window.unminimize();
                     let _ = window.set_focus();
                 }
+            }
+            "anc-0" => {
+                let _ = app.state::<AppState>().manager.set_anc(AncMode::Off);
+            }
+            "anc-1" => {
+                let _ = app
+                    .state::<AppState>()
+                    .manager
+                    .set_anc(AncMode::NoiseCancelling);
+            }
+            "anc-2" => {
+                let _ = app
+                    .state::<AppState>()
+                    .manager
+                    .set_anc(AncMode::Transparency);
+            }
+            "toggle-fx" => {
+                let st = app.state::<AppState>();
+                let dev = st.connected_device_name.lock().ok().and_then(|g| g.clone());
+                if let Ok(mut cfg) = st.config.lock() {
+                    cfg.apo.enabled = !cfg.apo.enabled;
+                    if cfg.apo.enabled && cfg.apo.preset_id.is_none() {
+                        cfg.apo.preset_id = Some("s2_r4_bd".to_string());
+                    }
+                    let _ = apo::apply_apo_config(app, &cfg.apo, dev.as_deref());
+                    config::save_config(&cfg);
+                    let _ = app.emit("apo-updated", &cfg.apo);
+                };
             }
             "quit" => app.exit(0),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } = event
-            {
-                let app = tray.app_handle();
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.show();
-                    let _ = window.set_focus();
+            let app = tray.app_handle();
+            let st = app.state::<AppState>();
+            match event {
+                // Right-click: hide popup so native context menu is clean.
+                TrayIconEvent::Click {
+                    button: MouseButton::Right,
+                    ..
+                } => {
+                    st.popup_pinned.store(false, Ordering::SeqCst);
+                    if let Some(w) = app.get_webview_window("popup") {
+                        let _ = w.hide();
+                    }
                 }
+                // Left-click: toggle quick menu on top.
+                TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                } => {
+                    let visible = app
+                        .get_webview_window("popup")
+                        .and_then(|w| w.is_visible().ok())
+                        .unwrap_or(false);
+                    if visible && st.popup_pinned.load(Ordering::SeqCst) {
+                        st.popup_pinned.store(false, Ordering::SeqCst);
+                        if let Some(w) = app.get_webview_window("popup") {
+                            let _ = w.hide();
+                        }
+                    } else {
+                        let payload = build_flyout_payload(app, "pinned", false);
+                        let _ = show_flyout_window(app, payload, true);
+                    }
+                }
+                TrayIconEvent::DoubleClick {
+                    button: MouseButton::Left,
+                    ..
+                } => {
+                    if let Some(window) = app.get_webview_window("main") {
+                        let _ = window.show();
+                        let _ = window.unminimize();
+                        let _ = window.set_focus();
+                    }
+                    if let Some(p) = app.get_webview_window("popup") {
+                        let _ = p.hide();
+                    }
+                }
+                _ => {}
             }
         })
         .build(app)?;
@@ -190,24 +800,48 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let initial_cfg = config::load_config();
+    let launched_minimized = std::env::args().any(|a| a == "--minimized");
+
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .manage(AppState {
             manager: ConnectionManager::new(),
+            config: Mutex::new(initial_cfg.clone()),
+            connected_device_name: Mutex::new(None),
+            manual_disconnect_addr: Mutex::new(None),
+            popup_shown_for_session: AtomicBool::new(false),
+            popup_pinned: AtomicBool::new(false),
         })
-        .setup(|app| {
-            setup_tray(app.handle())?;
-            // Auto-reconnect to the last buds, in the background.
+        .setup(move |app| {
+            setup_tray(app.handle(), &initial_cfg.language)?;
+
+            if !launched_minimized && !initial_cfg.start_minimized {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.show();
+                }
+            }
+
+            if !initial_cfg.apo.apo_dir.is_empty() {
+                let _ = apo::apply_apo_config(app.handle(), &initial_cfg.apo, None);
+            }
+
             let handle = app.handle().clone();
-            std::thread::spawn(move || auto_reconnect(handle));
+            std::thread::spawn(move || start_auto_connect_watcher(handle));
             Ok(())
         })
-        .on_window_event(|window, event| {
-            // Close-to-tray: closing the window keeps the app running.
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::CloseRequested { api, .. } => {
                 let _ = window.hide();
                 api.prevent_close();
             }
+            tauri::WindowEvent::Focused(false) if window.label() == "popup" => {
+                let st = window.app_handle().state::<AppState>();
+                if st.popup_pinned.swap(false, Ordering::SeqCst) {
+                    let _ = window.hide();
+                }
+            }
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             scan_buds,
@@ -219,7 +853,20 @@ pub fn run() {
             set_gesture,
             set_bool_config,
             set_strength,
-            connection_state
+            connection_state,
+            get_volume,
+            set_volume,
+            toggle_mute,
+            toggle_reverb,
+            get_app_settings,
+            update_app_settings,
+            get_apo_status,
+            update_apo_config,
+            pick_custom_ir,
+            show_popup_now,
+            hide_popup,
+            show_main_window,
+            export_diagnostics,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

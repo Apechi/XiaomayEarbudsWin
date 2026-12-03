@@ -45,6 +45,28 @@ pub const PROFILES: &[DeviceProfile] = &[
         },
     },
     DeviceProfile {
+        model: "Redmi Buds 6 Pro Gaming",
+        name_pattern: "REDMI Buds 6 Pro Gaming",
+        features: Features {
+            anc: true,
+            transparency: true,
+            ear_detection: true,
+            equalizer: true,
+            dual_connection: true,
+        },
+    },
+    DeviceProfile {
+        model: "Redmi Buds 6 Pro",
+        name_pattern: "REDMI Buds 6 Pro",
+        features: Features {
+            anc: true,
+            transparency: true,
+            ear_detection: true,
+            equalizer: true,
+            dual_connection: true,
+        },
+    },
+    DeviceProfile {
         model: "Redmi Buds 6 Active",
         name_pattern: "REDMI Buds 6 Active",
         features: Features {
@@ -75,6 +97,17 @@ pub const PROFILES: &[DeviceProfile] = &[
             ear_detection: false,
             equalizer: false,
             dual_connection: false,
+        },
+    },
+    DeviceProfile {
+        model: "Redmi Buds 5 Pro Gaming",
+        name_pattern: "REDMI Buds 5 Pro Gaming",
+        features: Features {
+            anc: true,
+            transparency: true,
+            ear_detection: true,
+            equalizer: true,
+            dual_connection: true,
         },
     },
     DeviceProfile {
