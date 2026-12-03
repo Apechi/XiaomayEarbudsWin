@@ -481,3 +481,75 @@ if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
 pub fn pick_wav_file() -> Result<Option<String>, String> {
     Ok(None)
 }
+
+/// Launch Equalizer APO's DeviceSelector.exe (or legacy Configurator.exe) with UAC elevation.
+#[cfg(windows)]
+pub fn launch_device_selector(apo_dir: &str) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let base = Path::new(apo_dir.trim());
+    let exe = if base.join("DeviceSelector.exe").is_file() {
+        base.join("DeviceSelector.exe")
+    } else if base.join("Configurator.exe").is_file() {
+        base.join("Configurator.exe")
+    } else {
+        return Err("DeviceSelector.exe not found in Equalizer APO directory".into());
+    };
+
+    let escaped = exe.to_string_lossy().replace('\'', "''");
+    let script = format!("Start-Process -FilePath '{escaped}' -Verb RunAs");
+    Command::new("powershell")
+        .args(["-NoProfile", "-Command", &script])
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|e| format!("Failed to launch DeviceSelector: {e}"))?;
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn launch_device_selector(_apo_dir: &str) -> Result<(), String> {
+    Err("Only supported on Windows".into())
+}
+
+/// Download the latest official 64-bit Equalizer APO installer to %TEMP% and launch it.
+/// Falls back to opening the official SourceForge page if direct download fails.
+#[cfg(windows)]
+pub fn download_and_install_apo() -> Result<String, String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let script = r#"
+$ErrorActionPreference = 'Stop'
+$dest = Join-Path $env:TEMP 'EqualizerAPO-Setup.exe'
+$url = 'https://sourceforge.net/projects/equalizerapo/files/latest/download'
+try {
+    Invoke-WebRequest -Uri $url -OutFile $dest -UserAgent 'Wget/1.21' -MaximumRedirection 10
+    if ((Get-Item $dest).Length -gt 1000000) {
+        Start-Process -FilePath $dest
+        Write-Output 'LAUNCHED'
+    } else {
+        Start-Process 'https://sourceforge.net/projects/equalizerapo/files/'
+        Write-Output 'BROWSER'
+    }
+} catch {
+    Start-Process 'https://sourceforge.net/projects/equalizerapo/files/'
+    Write-Output 'BROWSER'
+}
+"#;
+    let output = Command::new("powershell")
+        .args(["-NoProfile", "-Command", script])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| format!("Failed to start installer download: {e}"))?;
+
+    let res = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    Ok(if res.is_empty() { "BROWSER".into() } else { res })
+}
+
+#[cfg(not(windows))]
+pub fn download_and_install_apo() -> Result<String, String> {
+    Err("Only supported on Windows".into())
+}

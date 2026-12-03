@@ -566,6 +566,35 @@ fn pick_custom_ir() -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
+fn redetect_apo(state: State<AppState>) -> apo::ApoStatus {
+    let dev = state.connected_device_name.lock().unwrap().clone();
+    let mut cfg = state.config.lock().unwrap();
+    if let Some(dir) = apo::detect_apo_dir() {
+        cfg.apo.apo_dir = dir;
+        config::save_config(&cfg);
+    }
+    apo::get_status(&cfg.apo, dev.as_deref())
+}
+
+#[tauri::command]
+fn open_apo_device_selector(state: State<AppState>) -> Result<(), String> {
+    let dir = {
+        let cfg = state.config.lock().unwrap();
+        if cfg.apo.apo_dir.trim().is_empty() {
+            apo::detect_apo_dir().unwrap_or_default()
+        } else {
+            cfg.apo.apo_dir.clone()
+        }
+    };
+    apo::launch_device_selector(&dir)
+}
+
+#[tauri::command]
+fn install_apo() -> Result<String, String> {
+    apo::download_and_install_apo()
+}
+
+#[tauri::command]
 fn show_popup_now(app: AppHandle) -> Result<(), String> {
     let payload = build_flyout_payload(&app, "auto", true);
     show_flyout_window(&app, payload, false)
@@ -863,6 +892,9 @@ pub fn run() {
             get_apo_status,
             update_apo_config,
             pick_custom_ir,
+            redetect_apo,
+            open_apo_device_selector,
+            install_apo,
             show_popup_now,
             hide_popup,
             show_main_window,

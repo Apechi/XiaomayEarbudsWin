@@ -1608,3 +1608,27 @@ body {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.35; transform: scale(0.8); }
 }
+
+/* =================== APO Setup & Device Selector ==================== */
+
+.apo-status-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.apo-install-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.small-btn {
+  height: 32px;
+  padding: 0 14px;
+  font-size: 12.5px;
+  border-radius: 999px;
+}

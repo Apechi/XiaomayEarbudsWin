@@ -957,6 +957,10 @@ function renderApoStatus(status: ApoStatus) {
   lastApoStatus = status;
   reverbPresets = status.presets;
   const badge = $("apo-status-badge");
+  const installBar = document.getElementById("apo-install-bar");
+  const configGrid = document.getElementById("apo-config-grid");
+  const selectorBtn = document.getElementById("open-apo-selector-btn");
+
   if (status.installed && status.config_writable) {
     badge.textContent = `${t(currentLang, "ready")} · ${status.active_device_filter}`;
     badge.className = "status-badge ok";
@@ -967,6 +971,10 @@ function renderApoStatus(status: ApoStatus) {
     badge.textContent = t(currentLang, "not_found");
     badge.className = "status-badge err";
   }
+
+  installBar?.classList.toggle("hidden", status.installed);
+  configGrid?.classList.toggle("hidden", !status.installed);
+  selectorBtn?.classList.toggle("hidden", !status.installed);
 
   const list = $("reverb-preset-list");
   list.innerHTML = "";
@@ -1111,6 +1119,38 @@ function wireGlobalFx() {
         renderApoUi();
         await saveAndApplyApo();
       }
+    } catch (e) {
+      showError(String(e));
+    }
+  });
+
+  $("install-apo-btn").addEventListener("click", async () => {
+    const btn = $("install-apo-btn") as HTMLButtonElement;
+    btn.disabled = true;
+    btn.textContent = t(currentLang, "installing_apo");
+    try {
+      await invoke<string>("install_apo");
+    } catch (e) {
+      showError(String(e));
+    } finally {
+      btn.disabled = false;
+      btn.textContent = t(currentLang, "install_apo");
+    }
+  });
+
+  $("redetect-apo-btn").addEventListener("click", async () => {
+    try {
+      const status = await invoke<ApoStatus>("redetect_apo");
+      if (status.apo_dir) currentApoCfg.apo_dir = status.apo_dir;
+      renderApoStatus(status);
+    } catch (e) {
+      showError(String(e));
+    }
+  });
+
+  $("open-apo-selector-btn").addEventListener("click", async () => {
+    try {
+      await invoke("open_apo_device_selector");
     } catch (e) {
       showError(String(e));
     }

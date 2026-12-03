@@ -366,9 +366,16 @@
         <section class="card apo-status-card">
           <div class="apo-status-row">
             <div class="effect-name">Equalizer APO</div>
-            <span class="status-badge" id="apo-status-badge" data-i18n="checking">Checking</span>
+            <div class="apo-status-actions">
+              <button type="button" id="open-apo-selector-btn" class="pill-action-btn hidden" data-i18n="select_apo_devices">Select devices</button>
+              <span class="status-badge" id="apo-status-badge" data-i18n="checking">Checking</span>
+            </div>
           </div>
-          <div class="apo-config-grid">
+          <div class="apo-install-bar hidden" id="apo-install-bar">
+            <button type="button" id="install-apo-btn" class="primary-btn small-btn" data-i18n="install_apo">Install Equalizer APO</button>
+            <button type="button" id="redetect-apo-btn" class="pill-action-btn" data-i18n="redetect">Re-detect</button>
+          </div>
+          <div class="apo-config-grid" id="apo-config-grid">
             <label class="field-group">
               <span class="field-label" data-i18n="directory">Directory</span>
               <input type="text" id="apo-dir-input" class="text-input" placeholder="D:\APP\Equalizer APO" />
