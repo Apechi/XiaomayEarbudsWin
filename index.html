@@ -14,10 +14,16 @@
       <header class="header">
         <div class="header-titles">
           <h1 id="device-name">Xiaomi Earbuds</h1>
-          <span id="subtitle-text" class="subtitle">Manage your earphones</span>
+          <span id="subtitle-text" class="subtitle"></span>
         </div>
         <div class="header-actions">
-          <button id="scan-btn" class="icon-btn" title="Add a device">
+          <button id="open-global-fx-btn" class="icon-btn" data-i18n-title="global_reverb" title="Global reverb">
+            <i data-lucide="disc-3"></i>
+          </button>
+          <button id="open-settings-btn" class="icon-btn" data-i18n-title="settings" title="Settings">
+            <i data-lucide="settings"></i>
+          </button>
+          <button id="scan-btn" class="icon-btn" data-i18n-title="add_device" title="Add device">
             <i data-lucide="plus"></i>
           </button>
         </div>
@@ -31,7 +37,7 @@
             <div class="hero-art">
               <img src="/src/assets/buds.png" class="buds-art" alt="Redmi Buds" draggable="false" />
             </div>
-            <div id="hero-status" class="hero-status">Connected</div>
+            <div id="hero-status" class="hero-status" data-i18n="connected">Connected</div>
           </section>
 
           <!-- Right: controls -->
@@ -45,7 +51,7 @@
                   <i data-lucide="zap" class="battery-bolt"></i>
                 </div>
                 <div class="battery-pct" id="batt-left">–</div>
-                <div class="battery-label">Left</div>
+                <div class="battery-label" data-i18n="left">Left</div>
               </div>
               <div class="battery-divider"></div>
               <div class="battery-slot">
@@ -55,7 +61,7 @@
                   <i data-lucide="zap" class="battery-bolt"></i>
                 </div>
                 <div class="battery-pct" id="batt-right">–</div>
-                <div class="battery-label">Right</div>
+                <div class="battery-label" data-i18n="right">Right</div>
               </div>
               <div class="battery-divider case-extra"></div>
               <div class="battery-slot case-extra case-slot" id="case-slot">
@@ -65,26 +71,37 @@
                   <i data-lucide="zap" class="battery-bolt"></i>
                 </div>
                 <div class="battery-pct" id="batt-case">–</div>
-                <div class="battery-label">Case</div>
+                <div class="battery-label" data-i18n="case">Case</div>
               </div>
             </section>
 
             <!-- Noise control -->
             <section class="card anc-card">
-              <div class="card-title">Noise control</div>
+              <div class="card-title" data-i18n="noise_control">Noise control</div>
               <div class="anc-row">
                 <button class="anc-btn" data-mode="0">
                   <span class="anc-circle"><i data-lucide="ear-off"></i></span>
-                  <span class="anc-label">Off</span>
+                  <span class="anc-label" data-i18n="anc_off">Off</span>
                 </button>
                 <button class="anc-btn" data-mode="1">
                   <span class="anc-circle"><i data-lucide="headphones"></i></span>
-                  <span class="anc-label">Noise cancellation</span>
+                  <span class="anc-label" data-i18n="anc_on">Noise cancellation</span>
                 </button>
                 <button class="anc-btn" data-mode="2">
                   <span class="anc-circle"><i data-lucide="ear"></i></span>
-                  <span class="anc-label">Transparency</span>
+                  <span class="anc-label" data-i18n="anc_trans">Transparency</span>
                 </button>
+              </div>
+            </section>
+
+            <!-- Volume -->
+            <section class="card volume-card">
+              <div class="volume-row">
+                <button class="vol-icon-btn" id="main-vol-mute" title="Mute">
+                  <i data-lucide="volume-2" id="main-vol-icon"></i>
+                </button>
+                <input type="range" class="vol-range" id="main-vol-slider" min="0" max="100" value="50" />
+                <span class="vol-pct" id="main-vol-val">50%</span>
               </div>
             </section>
 
@@ -92,23 +109,29 @@
             <section class="card list-card">
               <button class="list-item nav-eq">
                 <span class="list-icon"><i data-lucide="audio-lines"></i></span>
-                <span class="list-text">Equalizer</span>
+                <span class="list-text" data-i18n="equalizer">Equalizer</span>
                 <span class="list-note" id="eq-note"></span>
                 <i data-lucide="chevron-right" class="chev"></i>
               </button>
               <button class="list-item nav-effects">
                 <span class="list-icon"><i data-lucide="sparkles"></i></span>
-                <span class="list-text">Audio effects</span>
+                <span class="list-text" data-i18n="audio_effects">Audio effects</span>
+                <i data-lucide="chevron-right" class="chev"></i>
+              </button>
+              <button class="list-item nav-global-fx">
+                <span class="list-icon"><i data-lucide="disc-3"></i></span>
+                <span class="list-text" data-i18n="global_reverb">Global reverb</span>
+                <span class="list-note" id="global-fx-note"></span>
                 <i data-lucide="chevron-right" class="chev"></i>
               </button>
               <button class="list-item nav-gestures">
                 <span class="list-icon"><i data-lucide="hand"></i></span>
-                <span class="list-text">Gestures</span>
+                <span class="list-text" data-i18n="gestures">Gestures</span>
                 <i data-lucide="chevron-right" class="chev"></i>
               </button>
               <button class="list-item" id="disconnect-item">
                 <span class="list-icon list-icon-red"><i data-lucide="bluetooth-off"></i></span>
-                <span class="list-text">Disconnect</span>
+                <span class="list-text" data-i18n="disconnect">Disconnect</span>
                 <i data-lucide="chevron-right" class="chev"></i>
               </button>
             </section>
@@ -122,26 +145,23 @@
           <button class="icon-btn back-btn" data-nav="main" title="Back">
             <i data-lucide="arrow-left"></i>
           </button>
-          <div>
-            <h2>Equalizer</h2>
-            <span class="page-sub">Sound shaping, applied on the buds</span>
-          </div>
+          <h2 data-i18n="equalizer">Equalizer</h2>
         </div>
 
         <div class="eq-layout">
           <section class="card eq-page-card">
-            <div class="card-title">Presets</div>
+            <div class="card-title" data-i18n="presets">Presets</div>
             <div class="eq-presets eq-presets-page">
-              <button class="chip" data-preset="21">Balanced</button>
-              <button class="chip" data-preset="6">Treble</button>
-              <button class="chip" data-preset="5">Bass</button>
-              <button class="chip" data-preset="1">Voice</button>
-              <button class="chip" data-preset="7">Volume</button>
-              <button class="chip" data-preset="10">Custom</button>
+              <button class="chip" data-preset="21" data-i18n="eq_balanced">Balanced</button>
+              <button class="chip" data-preset="6" data-i18n="eq_treble">Treble</button>
+              <button class="chip" data-preset="5" data-i18n="eq_bass">Bass</button>
+              <button class="chip" data-preset="1" data-i18n="eq_voice">Voice</button>
+              <button class="chip" data-preset="7" data-i18n="eq_volume">Volume</button>
+              <button class="chip" data-preset="10" data-i18n="eq_custom">Custom</button>
             </div>
 
             <div class="hidden" id="eq-panel">
-              <div class="card-title eq-curve-title">Custom curve</div>
+              <div class="card-title eq-curve-title" data-i18n="custom_curve">Custom curve</div>
               <svg id="eq-preview" viewBox="0 0 300 80" class="eq-preview" preserveAspectRatio="none">
                 <line x1="0" y1="40" x2="300" y2="40" class="eq-preview-zero" />
                 <polyline id="eq-preview-line" points="" class="eq-preview-line" />
@@ -154,23 +174,19 @@
           </section>
 
           <section class="card eq-side-card">
-            <div class="card-title">About</div>
-            <p class="eq-about">
-              The equalizer runs on the buds themselves — settings apply to
-              everything you play and sync to both buds instantly.
-            </p>
+            <div class="card-title" data-i18n="about">About</div>
             <div class="eq-facts">
               <div class="eq-fact">
                 <i data-lucide="activity"></i>
-                <span>10 bands, 62 Hz – 16 kHz</span>
+                <span data-i18n="eq_fact_bands">10 bands · 62 Hz – 16 kHz</span>
               </div>
               <div class="eq-fact">
                 <i data-lucide="zap"></i>
-                <span>Changes apply live</span>
+                <span data-i18n="eq_fact_live">Live sync</span>
               </div>
               <div class="eq-fact">
                 <i data-lucide="check"></i>
-                <span id="eq-state-fact">Preset: —</span>
+                <span id="eq-state-fact">–</span>
               </div>
             </div>
           </section>
@@ -183,85 +199,78 @@
           <button class="icon-btn back-btn" data-nav="main" title="Back">
             <i data-lucide="arrow-left"></i>
           </button>
-          <div>
-            <h2>Gestures</h2>
-            <span class="page-sub">What each tap does on each bud</span>
-          </div>
+          <h2 data-i18n="gestures">Gestures</h2>
         </div>
 
         <div class="gesture-grid">
           <div class="card gesture-tile" data-interaction="4">
             <div class="gesture-tile-head">
               <span class="gesture-tile-icon"><i data-lucide="mouse-pointer-click"></i></span>
-              <span class="gesture-name">Single tap</span>
+              <span class="gesture-name" data-i18n="single_tap">Single tap</span>
             </div>
             <div class="gesture-pair">
-              <label class="gesture-side">
+              <div class="gesture-side">
                 <span class="side-dot">L</span>
-                <select class="gesture-select" data-side="left"></select>
-              </label>
-              <label class="gesture-side">
+                <div class="g-picker" data-side="left"></div>
+              </div>
+              <div class="gesture-side">
                 <span class="side-dot">R</span>
-                <select class="gesture-select" data-side="right"></select>
-              </label>
+                <div class="g-picker" data-side="right"></div>
+              </div>
             </div>
           </div>
 
           <div class="card gesture-tile" data-interaction="1">
             <div class="gesture-tile-head">
               <span class="gesture-tile-icon"><i data-lucide="copy"></i></span>
-              <span class="gesture-name">Double tap</span>
+              <span class="gesture-name" data-i18n="double_tap">Double tap</span>
             </div>
             <div class="gesture-pair">
-              <label class="gesture-side">
+              <div class="gesture-side">
                 <span class="side-dot">L</span>
-                <select class="gesture-select" data-side="left"></select>
-              </label>
-              <label class="gesture-side">
+                <div class="g-picker" data-side="left"></div>
+              </div>
+              <div class="gesture-side">
                 <span class="side-dot">R</span>
-                <select class="gesture-select" data-side="right"></select>
-              </label>
+                <div class="g-picker" data-side="right"></div>
+              </div>
             </div>
           </div>
 
           <div class="card gesture-tile" data-interaction="2">
             <div class="gesture-tile-head">
               <span class="gesture-tile-icon"><i data-lucide="layers"></i></span>
-              <span class="gesture-name">Triple tap</span>
+              <span class="gesture-name" data-i18n="triple_tap">Triple tap</span>
             </div>
             <div class="gesture-pair">
-              <label class="gesture-side">
+              <div class="gesture-side">
                 <span class="side-dot">L</span>
-                <select class="gesture-select" data-side="left"></select>
-              </label>
-              <label class="gesture-side">
+                <div class="g-picker" data-side="left"></div>
+              </div>
+              <div class="gesture-side">
                 <span class="side-dot">R</span>
-                <select class="gesture-select" data-side="right"></select>
-              </label>
+                <div class="g-picker" data-side="right"></div>
+              </div>
             </div>
           </div>
 
           <div class="card gesture-tile" data-interaction="3">
             <div class="gesture-tile-head">
               <span class="gesture-tile-icon"><i data-lucide="timer"></i></span>
-              <span class="gesture-name">Long press</span>
+              <span class="gesture-name" data-i18n="long_press">Long press</span>
             </div>
             <div class="gesture-pair">
-              <label class="gesture-side">
+              <div class="gesture-side">
                 <span class="side-dot">L</span>
-                <select class="gesture-select" data-side="left"></select>
-              </label>
-              <label class="gesture-side">
+                <div class="g-picker" data-side="left"></div>
+              </div>
+              <div class="gesture-side">
                 <span class="side-dot">R</span>
-                <select class="gesture-select" data-side="right"></select>
-              </label>
+                <div class="g-picker" data-side="right"></div>
+              </div>
             </div>
           </div>
         </div>
-        <p class="gesture-note">
-          Changes are sent to the buds immediately — try one out with music
-          playing.
-        </p>
       </main>
 
       <!-- ================ Page: Audio effects ================= -->
@@ -270,20 +279,14 @@
           <button class="icon-btn back-btn" data-nav="main" title="Back">
             <i data-lucide="arrow-left"></i>
           </button>
-          <div>
-            <h2>Audio effects</h2>
-            <span class="page-sub">Smart features of your buds</span>
-          </div>
+          <h2 data-i18n="audio_effects">Audio effects</h2>
         </div>
 
         <div class="effects-grid">
           <div class="card effect-tile">
             <div class="effect-head">
               <span class="effect-icon"><i data-lucide="link"></i></span>
-              <div>
-                <div class="effect-name">Dual connection</div>
-                <div class="effect-desc">Stay connected to two devices at once</div>
-              </div>
+              <div class="effect-name" data-i18n="dual_connection">Dual connection</div>
               <label class="switch">
                 <input type="checkbox" id="tg-double-connection" />
                 <span class="switch-slider"></span>
@@ -294,10 +297,7 @@
           <div class="card effect-tile">
             <div class="effect-head">
               <span class="effect-icon"><i data-lucide="brain"></i></span>
-              <div>
-                <div class="effect-name">Adaptive sound</div>
-                <div class="effect-desc">Auto-adjust noise control to your surroundings</div>
-              </div>
+              <div class="effect-name" data-i18n="adaptive_sound">Adaptive sound</div>
               <label class="switch">
                 <input type="checkbox" id="tg-adaptive-sound" />
                 <span class="switch-slider"></span>
@@ -308,10 +308,7 @@
           <div class="card effect-tile">
             <div class="effect-head">
               <span class="effect-icon"><i data-lucide="phone-call"></i></span>
-              <div>
-                <div class="effect-name">Auto answer</div>
-                <div class="effect-desc">Answer calls when you put a bud in your ear</div>
-              </div>
+              <div class="effect-name" data-i18n="auto_answer">Auto answer</div>
               <label class="switch">
                 <input type="checkbox" id="tg-auto-answer" />
                 <span class="switch-slider"></span>
@@ -322,10 +319,7 @@
           <div class="card effect-tile">
             <div class="effect-head">
               <span class="effect-icon"><i data-lucide="waves"></i></span>
-              <div>
-                <div class="effect-name">Adaptive ANC</div>
-                <div class="effect-desc">Noise cancelling that adapts to your ear fit</div>
-              </div>
+              <div class="effect-name" data-i18n="adaptive_anc">Adaptive ANC</div>
               <label class="switch">
                 <input type="checkbox" id="tg-adaptive-anc" />
                 <span class="switch-slider"></span>
@@ -336,10 +330,7 @@
           <div class="card effect-tile">
             <div class="effect-head">
               <span class="effect-icon"><i data-lucide="sliders-horizontal"></i></span>
-              <div>
-                <div class="effect-name">Customized ANC</div>
-                <div class="effect-desc">Fine-tune noise cancelling to your hearing</div>
-              </div>
+              <div class="effect-name" data-i18n="customized_anc">Customized ANC</div>
               <label class="switch">
                 <input type="checkbox" id="tg-customized-anc" />
                 <span class="switch-slider"></span>
@@ -349,31 +340,180 @@
         </div>
 
         <section class="card strength-card hidden" id="strength-card">
-          <div class="card-title">Effect strength</div>
+          <div class="card-title" data-i18n="effect_strength">Effect strength</div>
           <div class="strength-row">
-            <span class="strength-label">Noise cancelling</span>
+            <span class="strength-label" data-i18n="anc_on">Noise cancellation</span>
             <input type="range" id="strength-anc" min="0" max="3" step="1" />
             <span class="strength-val" id="strength-anc-val">–</span>
           </div>
           <div class="strength-row">
-            <span class="strength-label">Transparency</span>
+            <span class="strength-label" data-i18n="anc_trans">Transparency</span>
             <input type="range" id="strength-transparency" min="0" max="3" step="1" />
             <span class="strength-val" id="strength-transparency-val">–</span>
           </div>
         </section>
       </main>
 
+      <!-- ================ Page: Global FX (APO) =============== -->
+      <main id="view-global-fx" class="page hidden">
+        <div class="page-head">
+          <button class="icon-btn back-btn" data-nav="back" title="Back">
+            <i data-lucide="arrow-left"></i>
+          </button>
+          <h2 data-i18n="global_reverb">Global reverb</h2>
+        </div>
+
+        <section class="card apo-status-card">
+          <div class="apo-status-row">
+            <div class="effect-name">Equalizer APO</div>
+            <div class="apo-status-actions">
+              <button type="button" id="open-apo-selector-btn" class="pill-action-btn hidden" data-i18n="select_apo_devices">Select devices</button>
+              <span class="status-badge" id="apo-status-badge" data-i18n="checking">Checking</span>
+            </div>
+          </div>
+          <div class="apo-install-bar hidden" id="apo-install-bar">
+            <button type="button" id="install-apo-btn" class="primary-btn small-btn" data-i18n="install_apo">Install Equalizer APO</button>
+            <button type="button" id="redetect-apo-btn" class="pill-action-btn" data-i18n="redetect">Re-detect</button>
+          </div>
+          <div class="apo-config-grid" id="apo-config-grid">
+            <label class="field-group">
+              <span class="field-label" data-i18n="directory">Directory</span>
+              <input type="text" id="apo-dir-input" class="text-input" placeholder="D:\APP\Equalizer APO" />
+            </label>
+            <div class="field-group">
+              <span class="field-label" data-i18n="device">Device</span>
+              <div class="seg-toggle scope-seg" id="apo-scope-toggle">
+                <button type="button" class="seg-opt" data-scope="auto" data-i18n="scope_auto">Active earbuds</button>
+                <button type="button" class="seg-opt" data-scope="all" data-i18n="scope_all">All APO devices</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="card reverb-card">
+          <div class="reverb-head">
+            <div class="card-title" style="margin-bottom:0" data-i18n="environment">Environment</div>
+            <label class="switch">
+              <input type="checkbox" id="apo-enabled-toggle" />
+              <span class="switch-slider"></span>
+            </label>
+          </div>
+
+          <div class="reverb-presets" id="reverb-preset-list"></div>
+
+          <div class="reverb-sliders" id="reverb-sliders">
+            <div class="strength-row">
+              <span class="strength-label" data-i18n="dry">Dry</span>
+              <input type="range" id="apo-main-gain" min="0" max="500" step="10" value="180" />
+              <span class="strength-val" id="apo-main-gain-val">180%</span>
+            </div>
+            <div class="strength-row">
+              <span class="strength-label" data-i18n="wet">Wet</span>
+              <input type="range" id="apo-send-gain" min="0" max="500" step="10" value="80" />
+              <span class="strength-val" id="apo-send-gain-val">80%</span>
+            </div>
+            <div class="strength-row">
+              <span class="strength-label" data-i18n="preamp">Preamp</span>
+              <input type="range" id="apo-preamp" min="-12" max="6" step="0.5" value="-3" />
+              <span class="strength-val" id="apo-preamp-val">-3.0 dB</span>
+            </div>
+          </div>
+
+          <div class="custom-ir-row">
+            <button id="pick-custom-ir-btn" class="chip custom-ir-btn" title="Import .wav">
+              <i data-lucide="folder-open"></i> <span data-i18n="custom_wav">Custom .wav</span>
+            </button>
+            <span class="effect-desc" id="custom-ir-label"></span>
+          </div>
+        </section>
+      </main>
+
+      <!-- ================ Page: App Settings ================== -->
+      <main id="view-settings" class="page hidden">
+        <div class="page-head">
+          <button class="icon-btn back-btn" data-nav="back" title="Back">
+            <i data-lucide="arrow-left"></i>
+          </button>
+          <h2 data-i18n="settings">Settings</h2>
+        </div>
+
+        <div class="effects-grid settings-grid">
+          <div class="card effect-tile">
+            <div class="effect-head">
+              <span class="effect-icon"><i data-lucide="languages"></i></span>
+              <div class="effect-name" data-i18n="language">Language</div>
+              <div class="seg-toggle" id="set-language">
+                <button type="button" class="seg-opt" data-lang="en">EN</button>
+                <button type="button" class="seg-opt" data-lang="zh">中文</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card effect-tile">
+            <div class="effect-head">
+              <span class="effect-icon"><i data-lucide="zap"></i></span>
+              <div class="effect-name" data-i18n="autostart">Autostart</div>
+              <label class="switch">
+                <input type="checkbox" id="set-autostart" />
+                <span class="switch-slider"></span>
+              </label>
+            </div>
+          </div>
+
+          <div class="card effect-tile">
+            <div class="effect-head">
+              <span class="effect-icon"><i data-lucide="layers"></i></span>
+              <div class="effect-name" data-i18n="start_minimized">Start minimized</div>
+              <label class="switch">
+                <input type="checkbox" id="set-start-minimized" />
+                <span class="switch-slider"></span>
+              </label>
+            </div>
+          </div>
+
+          <div class="card effect-tile">
+            <div class="effect-head">
+              <span class="effect-icon"><i data-lucide="bluetooth-searching"></i></span>
+              <div class="effect-name" data-i18n="auto_connect">Auto-connect</div>
+              <label class="switch">
+                <input type="checkbox" id="set-auto-connect" />
+                <span class="switch-slider"></span>
+              </label>
+            </div>
+          </div>
+
+          <div class="card effect-tile">
+            <div class="effect-head">
+              <span class="effect-icon"><i data-lucide="bell"></i></span>
+              <div class="effect-name" data-i18n="connection_popup">Connection popup</div>
+              <label class="switch">
+                <input type="checkbox" id="set-show-popup" />
+                <span class="switch-slider"></span>
+              </label>
+            </div>
+          </div>
+
+          <div class="card effect-tile">
+            <div class="effect-head">
+              <span class="effect-icon"><i data-lucide="file-text"></i></span>
+              <div class="effect-name" data-i18n="diagnostics">Diagnostics</div>
+              <button type="button" id="export-log-btn" class="pill-action-btn" data-i18n="export_btn">Export</button>
+            </div>
+          </div>
+        </div>
+      </main>
+
       <!-- ================= Disconnected view =================== -->
-      <main id="picker-view" class="hidden">
+      <main id="picker-view">
         <div class="picker-empty">
           <div class="picker-art"><i data-lucide="ear"></i></div>
-          <h2>No earphones connected</h2>
-          <p>
-            Open your buds' lid and make sure they're powered on and within
-            range, then add them below.
-          </p>
+          <h2 data-i18n="no_earphones_connected">No earphones connected</h2>
+          <div class="picker-status-pill" id="picker-status-pill">
+            <span class="pulse-dot"></span>
+            <span id="picker-status-text" data-i18n="waiting_buds">Waiting for earbuds…</span>
+          </div>
           <button id="empty-scan-btn" class="primary-btn">
-            <i data-lucide="plus"></i> Connect a device
+            <i data-lucide="plus"></i> <span data-i18n="connect_device">Connect a device</span>
           </button>
         </div>
       </main>
@@ -386,18 +526,17 @@
       <div class="overlay-backdrop"></div>
       <div class="overlay-card card">
         <div class="overlay-head">
-          <div class="card-title">Add a device</div>
-          <button id="picker-close" class="icon-btn small" title="Close">
-            <i data-lucide="x"></i>
-          </button>
+          <div class="card-title" data-i18n="add_device">Add a device</div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <button id="scan-nearby-btn" class="chip" data-i18n="scan_nearby">Scan nearby</button>
+            <button id="picker-close" class="icon-btn small" title="Close">
+              <i data-lucide="x"></i>
+            </button>
+          </div>
         </div>
         <div id="device-list">
-          <div class="picker-hint">Scanning…</div>
+          <div class="picker-hint" data-i18n="scanning">Scanning…</div>
         </div>
-        <p class="overlay-foot">
-          Supports Redmi / Xiaomi Buds (3 Pro, 4, 5 Pro, 6, 8 …) — one active
-          connection at a time.
-        </p>
       </div>
     </div>
   </body>

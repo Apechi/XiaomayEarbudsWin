@@ -26,3 +26,6 @@ src-tauri/gen/
 *.njsproj
 *.sln
 *.sw?
+
+# Portable release output
+dist-portable/

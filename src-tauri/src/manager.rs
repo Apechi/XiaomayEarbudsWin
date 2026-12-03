@@ -16,6 +16,9 @@ pub struct DiscoveredBuds {
     pub name: String,
     pub address: u64,
     pub connected: bool,
+    pub paired: bool,
+    pub is_xiaomi: bool,
+    pub cod: u32,
     pub model: Option<String>,
 }
 
@@ -62,7 +65,11 @@ impl ConnectionManager {
     }
 
     pub fn scan(&self) -> Result<Vec<DiscoveredBuds>, String> {
-        let devices = discovery::scan_buds().map_err(|e| e.to_string())?;
+        self.scan_with_inquiry(false)
+    }
+
+    pub fn scan_with_inquiry(&self, live_inquiry: bool) -> Result<Vec<DiscoveredBuds>, String> {
+        let devices = discovery::scan_devices(live_inquiry).map_err(|e| e.to_string())?;
         Ok(devices
             .into_iter()
             .map(|d| DiscoveredBuds {
@@ -70,6 +77,9 @@ impl ConnectionManager {
                 name: d.name,
                 address: d.address,
                 connected: d.connected,
+                paired: d.paired,
+                is_xiaomi: d.is_xiaomi,
+                cod: d.cod,
             })
             .collect())
     }
@@ -217,6 +227,11 @@ impl ConnectionManager {
                 .map_err(|e| e.to_string()),
             None => Err("not connected".into()),
         }
+    }
+
+    pub fn is_active(&self) -> bool {
+        let inner = self.inner.lock().unwrap();
+        inner.cmd_tx.is_some() || inner.conn.connected
     }
 
     pub fn disconnect(&self) -> Result<(), String> {

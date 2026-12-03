@@ -1202,3 +1202,433 @@ body {
     transform: rotate(360deg);
   }
 }
+
+
+/* =================== Global FX & App Settings ==================== */
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.apo-status-card,
+.reverb-card {
+  margin-bottom: 14px;
+}
+
+.apo-status-row,
+.reverb-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.status-badge {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--circle);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.status-badge.ok {
+  background: #e7f7ee;
+  color: #1f8f53;
+}
+
+.status-badge.warn {
+  background: #fff4e5;
+  color: #b86e00;
+}
+
+.status-badge.err {
+  background: #fdecec;
+  color: var(--low);
+}
+
+.apo-config-grid {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr;
+  gap: 12px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.field-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.text-input {
+  width: 100%;
+  padding: 8px 11px;
+  border-radius: 10px;
+  border: 1px solid #dfe3e8;
+  background: #fafbfc;
+  color: var(--text);
+  font-size: 13px;
+  outline: none;
+  transition: border-color 140ms ease;
+}
+
+.text-input:focus {
+  border-color: var(--accent);
+  background: #ffffff;
+}
+
+.reverb-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.reverb-sliders {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: opacity 160ms ease;
+}
+
+.reverb-sliders.disabled-block {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.custom-ir-row {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.custom-ir-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.custom-ir-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+.settings-action-row {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.effect-head .effect-name {
+  flex: 1;
+}
+
+.lang-select {
+  width: auto;
+  min-width: 112px;
+}
+
+/* =================== Main Volume & Polished Settings ==================== */
+
+.volume-card {
+  padding: 14px 18px !important;
+}
+
+.volume-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.vol-icon-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  border: none;
+  background: var(--circle);
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.vol-icon-btn:hover {
+  background: #e2e5ea;
+}
+
+.vol-icon-btn.muted {
+  color: var(--low);
+  background: #fdecec;
+}
+
+.vol-icon-btn svg {
+  width: 17px;
+  height: 17px;
+}
+
+.vol-range {
+  flex: 1;
+  accent-color: var(--accent);
+  height: 5px;
+  cursor: pointer;
+}
+
+.vol-pct {
+  width: 38px;
+  text-align: right;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-grid .effect-tile {
+  min-height: 70px;
+  display: flex;
+  align-items: center;
+}
+
+.settings-grid .effect-head {
+  width: 100%;
+  align-items: center;
+}
+
+.seg-toggle {
+  display: inline-flex;
+  align-items: center;
+  background: var(--circle);
+  border-radius: 999px;
+  padding: 3px;
+  height: 30px;
+  gap: 2px;
+}
+
+.seg-opt {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 0 11px;
+  height: 24px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 140ms ease;
+}
+
+.seg-opt.active {
+  background: #ffffff;
+  color: var(--accent);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
+}
+
+.pill-action-btn {
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid #dfe3e8;
+  background: #f7f8fa;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 140ms ease;
+}
+
+.pill-action-btn:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* =================== Custom Gesture Dropdowns ==================== */
+
+.gesture-tile {
+  overflow: visible !important;
+}
+
+.g-picker {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.g-trigger {
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 11px;
+  border: 1px solid #e4e7ec;
+  background: #f7f8fa;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  transition: all 140ms ease;
+}
+
+.g-trigger:hover,
+.g-picker.open .g-trigger {
+  background: #ffffff;
+  border-color: var(--accent);
+}
+
+.g-trigger-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.g-caret {
+  font-size: 11px;
+  color: var(--muted);
+  transition: transform 140ms ease;
+}
+
+.g-picker.open .g-caret {
+  transform: rotate(180deg);
+  color: var(--accent);
+}
+
+.g-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 13px;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14);
+  padding: 5px;
+  display: none;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 40;
+}
+
+.g-picker.open .g-menu {
+  display: flex;
+}
+
+.g-option {
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  padding: 7px 10px;
+  border-radius: 9px;
+  cursor: pointer;
+  transition: background 110ms ease, color 110ms ease;
+}
+
+.g-option:hover {
+  background: #f3f5f8;
+}
+
+.g-option.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* =================== Scope Segmented Toggle & Disconnected Status ==================== */
+
+.scope-seg {
+  width: 100%;
+  height: 36px;
+  padding: 3px;
+}
+
+.scope-seg .seg-opt {
+  flex: 1;
+  height: 30px;
+}
+
+.picker-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 500;
+  margin-bottom: 18px;
+}
+
+.picker-status-pill.idle {
+  background: var(--circle);
+  color: var(--muted);
+}
+
+.pulse-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: pulseDot 1.6s ease-in-out infinite;
+}
+
+.picker-status-pill.idle .pulse-dot {
+  background: var(--muted);
+  animation: none;
+}
+
+@keyframes pulseDot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.8); }
+}
+
+/* =================== APO Setup & Device Selector ==================== */
+
+.apo-status-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.apo-install-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.small-btn {
+  height: 32px;
+  padding: 0 14px;
+  font-size: 12.5px;
+  border-radius: 999px;
+}
