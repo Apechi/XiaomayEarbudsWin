@@ -499,7 +499,10 @@ pub fn launch_device_selector(apo_dir: &str) -> Result<(), String> {
     };
 
     let escaped = exe.to_string_lossy().replace('\'', "''");
-    let script = format!("Start-Process -FilePath '{escaped}' -Verb RunAs");
+    let escaped_dir = base.to_string_lossy().replace('\'', "''");
+    let script = format!(
+        "Start-Process -FilePath '{escaped}' -WorkingDirectory '{escaped_dir}' -Verb RunAs"
+    );
     Command::new("powershell")
         .args(["-NoProfile", "-Command", &script])
         .creation_flags(CREATE_NO_WINDOW)
