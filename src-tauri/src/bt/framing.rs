@@ -139,24 +139,57 @@ impl Message {
         })
     }
 
-    /// One notification can piggyback several framed messages; split on headers.
-    pub fn split_piggybacked(input: &[u8]) -> Vec<Message> {
-        let mut starts: Vec<usize> = Vec::new();
-        if input.len() > 3 {
-            for i in 0..=(input.len() - 3) {
-                if input[i..i + 3] == MESSAGE_HEADER {
-                    starts.push(i);
-                }
-            }
-        }
+    /// Stream-safe frame extractor for RFCOMM byte streams (handles partial/split
+    /// chunks during active A2DP music playback as well as coalesced frames).
+    /// Consumes complete `FE DC BA ... EF` frames from `rx_buf` and leaves any
+    /// trailing incomplete frame bytes in `rx_buf` for the next read.
+    pub fn extract_frames(rx_buf: &mut Vec<u8>) -> Vec<Message> {
         let mut messages = Vec::new();
-        for (n, &start) in starts.iter().enumerate() {
-            let end = if n + 1 < starts.len() { starts[n + 1] } else { input.len() };
-            if let Some(m) = Message::from_bytes(&input[start..end]) {
-                messages.push(m);
+        loop {
+            // Find header FE DC BA.
+            let Some(pos) = rx_buf.windows(3).position(|w| w == MESSAGE_HEADER) else {
+                // Keep at most the last 2 bytes in case a header straddles chunk boundaries.
+                if rx_buf.len() > 2 {
+                    let drop_len = rx_buf.len() - 2;
+                    rx_buf.drain(..drop_len);
+                }
+                break;
+            };
+            if pos > 0 {
+                rx_buf.drain(..pos);
+            }
+            // Need at least header(3) + type(1) + op(1) + len(2) + trailer(1) = 8 bytes.
+            if rx_buf.len() < 8 {
+                break;
+            }
+            let payload_len = u16::from_be_bytes([rx_buf[5], rx_buf[6]]) as usize;
+            if payload_len > 1024 {
+                // Corrupt header; skip past FE DC BA and resync.
+                rx_buf.drain(..3);
+                continue;
+            }
+            let total_len = 8 + payload_len;
+            if rx_buf.len() < total_len {
+                // Incomplete frame — wait for the next RFCOMM chunk.
+                break;
+            }
+            if rx_buf[total_len - 1] == MESSAGE_TRAILER {
+                if let Some(m) = Message::from_bytes(&rx_buf[..total_len]) {
+                    messages.push(m);
+                }
+                rx_buf.drain(..total_len);
+            } else {
+                // Bad trailer; advance past this FE DC BA and resync.
+                rx_buf.drain(..3);
             }
         }
         messages
+    }
+
+    /// One notification can piggyback several framed messages; split on headers.
+    pub fn split_piggybacked(input: &[u8]) -> Vec<Message> {
+        let mut buf = input.to_vec();
+        Self::extract_frames(&mut buf)
     }
 }
 

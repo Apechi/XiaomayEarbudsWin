@@ -6,10 +6,14 @@
 
 **小米 / 红米耳机 Windows 桌面端伴侣 — 实时电量、降噪切换、10 段均衡器、应用内静默配对、托盘快捷浮窗与全局卷积混响。**
 
-[![Release](https://img.shields.io/badge/release-v0.3.0-2f6ff2)](https://github.com/Hona-Cao/XiaomayEarbudsWin/releases)
+[![Release](https://img.shields.io/badge/release-v0.3.1-2f6ff2)](https://github.com/Hona-Cao/XiaomayEarbudsWin/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078d4)](#)
 [![Built with](https://img.shields.io/badge/built%20with-Tauri%202%20%C2%B7%20Rust-ffc131)](#)
 [![License](https://img.shields.io/badge/license-MIT-2eb66b)](LICENSE)
+
+<br/>
+
+<img src="docs/preview.png" alt="Xiaomi Earbuds for Windows — Main Dashboard & Tray Quick Flyout" width="880" />
 
 </div>
 
@@ -42,7 +46,7 @@
 
 Grab the latest portable ZIP from [**Releases**](https://github.com/Hona-Cao/XiaomayEarbudsWin/releases):
 
-1. Unzip `XiaomiEarbuds-Win-Portable-v0.3.0.zip` to any writable folder (e.g. `D:\Apps\XiaomiEarbuds`).
+1. Unzip `XiaomiEarbuds-Win-Portable-v0.3.1.zip` to any writable folder (e.g. `D:\Apps\XiaomiEarbuds`).
 2. Run `XiaomiEarbuds.exe` — settings are stored portably in `config.json` right next to the executable.
 3. *(Optional, for Global Reverb)* Open **Global Reverb → Install Equalizer APO**, then click **Select devices** to check your earbuds once in Equalizer APO's `DeviceSelector.exe`.
 

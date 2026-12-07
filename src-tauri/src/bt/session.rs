@@ -6,6 +6,7 @@
 // RO_E_CLOSED) and forwards raw chunks over a channel. The session loop
 // multiplexes between incoming chunks and control commands with recv_timeout.
 
+use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
@@ -110,15 +111,24 @@ fn run_session_inner(
     // ---- Auth handshake -------------------------------------------------
     let mut proto = Protocol::new();
     let mut state = DeviceState::default();
+    let mut rx_buf: Vec<u8> = Vec::with_capacity(1024);
 
+    // Give the earbud's RFCOMM channel a brief moment to settle when A2DP music is streaming.
+    std::thread::sleep(Duration::from_millis(120));
     send(&writer, &proto.encode_start_authentication().encode())?;
 
     let mut phone_authed = false;
     let mut buds_authed = false;
-    let mut auth_deadline = 0u32; // ticks of LOOP_TICK (50ms); 8s = 160 ticks
+    let mut auth_retried = false;
+    let mut auth_deadline = 0u32; // ticks of LOOP_TICK (50ms); 10s = 200 ticks
     while !(phone_authed && buds_authed) {
         auth_deadline += 1;
-        if auth_deadline > 160 {
+        if auth_deadline == 45 && !phone_authed && !buds_authed && !auth_retried {
+            auth_retried = true;
+            crate::logger::log("proto", "No auth reply after 2.25s; resending StartAuthentication");
+            let _ = send(&writer, &proto.encode_start_authentication().encode());
+        }
+        if auth_deadline > 200 {
             // Fallback: if one side completed and the other never sent a challenge, proceed.
             if phone_authed || buds_authed {
                 break;
@@ -130,7 +140,8 @@ fn run_session_inner(
         }
         match chunk_rx.recv_timeout(LOOP_TICK) {
             Ok(Ok(bytes)) => {
-                for msg in Message::split_piggybacked(&bytes) {
+                rx_buf.extend_from_slice(&bytes);
+                for msg in Message::extract_frames(&mut rx_buf) {
                     process_message(
                         msg,
                         &mut proto,
@@ -152,44 +163,62 @@ fn run_session_inner(
 
     let _ = event_tx.send(SessionEvent::Authenticated);
 
-    // Mutual authentication is now complete (required by Airoha chips like Redmi Buds 5 Pro Gaming).
-    // Request device info, run info, and supported configs with gentle pacing.
-    let send_initial_queries = |proto: &mut Protocol| {
-        let _ = send(&writer, &proto.encode_get_device_info().encode());
-        std::thread::sleep(Duration::from_millis(35));
-        let _ = send(&writer, &proto.encode_get_device_run_info().encode());
+    // Mutual authentication is now complete. Enqueue initial device info, run info,
+    // and config queries into a paced TX queue so we drain incoming RX frames & send
+    // ACKs between every outgoing query (prevents RFCOMM RX overflow during active A2DP music).
+    let mut tx_queue: VecDeque<Vec<u8>> = VecDeque::new();
+    let enqueue_initial_queries = |q: &mut VecDeque<Vec<u8>>, proto: &mut Protocol| {
+        q.push_back(proto.encode_get_device_info().encode());
+        q.push_back(proto.encode_get_device_run_info().encode());
         for id in [0x07u8, 0x02, 0x04, 0x06, 0x29, 0x03, 0x25, 0x3b, 0x0b] {
-            std::thread::sleep(Duration::from_millis(25));
-            let _ = send(&writer, &proto.encode_get_config(id).encode());
+            q.push_back(proto.encode_get_config(id).encode());
         }
     };
-    send_initial_queries(&mut proto);
+    enqueue_initial_queries(&mut tx_queue, &mut proto);
 
     // ---- Main loop -------------------------------------------------------
-    // If A2DP music streaming or an abrupt app restart caused the earbuds to drop
-    // the initial query burst, retry up to 2 times (at 1.5s and 4.0s) until
-    // firmware or battery arrives — never polls periodically once synced.
     let mut main_ticks: u32 = 0;
+    let mut last_tx_tick: u32 = 0;
     let mut retries_done: u8 = 0;
     loop {
         if !handle_commands(cmd_rx, &mut proto, &mut state, &writer, event_tx) {
             break;
         }
         main_ticks = main_ticks.saturating_add(1);
+
+        // Send at most 1 queued query every 2 ticks (~100ms) while keeping RX drained.
+        if !tx_queue.is_empty() && (main_ticks == 1 || main_ticks.saturating_sub(last_tx_tick) >= 2) {
+            if let Some(pkt) = tx_queue.pop_front() {
+                let _ = send(&writer, &pkt);
+                last_tx_tick = main_ticks;
+            }
+        }
+
+        // If A2DP streaming still caused the initial info packet to be dropped,
+        // retry cleanly once at 2.5s and 5.5s until firmware or battery arrives.
         let synced = state.firmware.is_some()
             || state.battery.left.is_some()
             || state.battery.right.is_some();
-        if !synced && ((retries_done == 0 && main_ticks >= 30) || (retries_done == 1 && main_ticks >= 80)) {
+        if !synced
+            && tx_queue.is_empty()
+            && ((retries_done == 0 && main_ticks >= 50) || (retries_done == 1 && main_ticks >= 110))
+        {
             retries_done += 1;
             crate::logger::log(
                 "proto",
-                format!("No device info yet after {}ms; retrying initial sync (#{retries_done})", main_ticks * 50),
+                format!(
+                    "No device info yet after {}ms; re-queuing initial sync (#{retries_done})",
+                    main_ticks * 50
+                ),
             );
-            send_initial_queries(&mut proto);
+            tx_queue.push_back(proto.encode_get_device_info().encode());
+            tx_queue.push_back(proto.encode_get_device_run_info().encode());
         }
+
         match chunk_rx.recv_timeout(LOOP_TICK) {
             Ok(Ok(bytes)) => {
-                for msg in Message::split_piggybacked(&bytes) {
+                rx_buf.extend_from_slice(&bytes);
+                for msg in Message::extract_frames(&mut rx_buf) {
                     process_message(
                         msg,
                         &mut proto,
