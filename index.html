@@ -34,9 +34,7 @@
         <div class="content-grid">
           <!-- Left: device hero -->
           <section class="card hero-card">
-            <div class="hero-art">
-              <img src="/src/assets/buds.png" class="buds-art" alt="Redmi Buds" draggable="false" />
-            </div>
+            <div class="hero-art"></div>
             <div id="hero-status" class="hero-status" data-i18n="connected">Connected</div>
           </section>
 
@@ -337,19 +335,41 @@
               </label>
             </div>
           </div>
+
+          <div class="card effect-tile">
+            <div class="effect-head">
+              <span class="effect-icon"><i data-lucide="ear"></i></span>
+              <div class="effect-name" data-i18n="wearing_detection">Wearing detection</div>
+              <label class="switch">
+                <input type="checkbox" id="tg-wearing-detection" />
+                <span class="switch-slider"></span>
+              </label>
+            </div>
+          </div>
         </div>
 
-        <section class="card strength-card hidden" id="strength-card">
+        <section class="card strength-card" id="strength-card">
           <div class="card-title" data-i18n="effect_strength">Effect strength</div>
           <div class="strength-row">
             <span class="strength-label" data-i18n="anc_on">Noise cancellation</span>
-            <input type="range" id="strength-anc" min="0" max="3" step="1" />
-            <span class="strength-val" id="strength-anc-val">–</span>
+            <input type="range" id="strength-anc" min="0" max="3" step="1" value="1" />
+            <span class="strength-val" id="strength-anc-val">1</span>
           </div>
           <div class="strength-row">
             <span class="strength-label" data-i18n="anc_trans">Transparency</span>
-            <input type="range" id="strength-transparency" min="0" max="3" step="1" />
-            <span class="strength-val" id="strength-transparency-val">–</span>
+            <input type="range" id="strength-transparency" min="0" max="3" step="1" value="0" />
+            <span class="strength-val" id="strength-transparency-val">0</span>
+          </div>
+        </section>
+
+        <section class="card find-card" style="margin-top:14px;">
+          <div class="apo-status-row">
+            <div class="effect-name" data-i18n="find_earbuds">Find earbuds</div>
+            <div class="apo-status-actions">
+              <button type="button" id="find-left-btn" class="pill-action-btn" data-i18n="ring_left">Ring L</button>
+              <button type="button" id="find-right-btn" class="pill-action-btn" data-i18n="ring_right">Ring R</button>
+              <button type="button" id="find-stop-btn" class="pill-action-btn" data-i18n="ring_stop">Stop</button>
+            </div>
           </div>
         </section>
       </main>

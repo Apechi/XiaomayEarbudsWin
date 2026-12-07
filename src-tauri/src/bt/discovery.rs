@@ -5,6 +5,10 @@ use windows::core::{Error, GUID, HRESULT, Result};
 
 use windows::Devices::Bluetooth::Rfcomm::{RfcommDeviceService, RfcommServiceId};
 use windows::Devices::Bluetooth::{BluetoothCacheMode, BluetoothDevice};
+use windows::Devices::Enumeration::{
+    DeviceInformationCustomPairing, DevicePairingKinds, DevicePairingRequestedEventArgs,
+};
+use windows::Foundation::TypedEventHandler;
 use windows::Networking::Sockets::{SocketProtectionLevel, StreamSocket};
 use windows::Win32::Devices::Bluetooth::{
     BluetoothFindDeviceClose, BluetoothFindFirstDevice, BluetoothFindFirstRadio,
@@ -88,8 +92,12 @@ pub fn scan_devices(live_inquiry: bool) -> Result<Vec<DiscoveredDevice>> {
                 loop {
                     let name = utf16_to_string(&info.szName);
                     let cod = info.ulClassofDevice;
-                    let is_xiaomi = is_xiaomi_name(&name);
+                    let major = (cod >> 8) & 0x1F;
+                    // Exclude phones (0x02) and computers/tablets (0x01) even if named "Xiaomi ...".
+                    let is_phone_or_pc = major == 0x01 || major == 0x02;
+                    let is_xiaomi = !is_phone_or_pc && is_xiaomi_name(&name);
                     if !name.is_empty()
+                        && !is_phone_or_pc
                         && (is_xiaomi || is_audio_cod(cod) || is_known_audio_name(&name))
                     {
                         devices.push(DiscoveredDevice {
@@ -197,14 +205,36 @@ pub fn pair_and_connect_audio(address: u64) -> std::result::Result<(), String> {
         if let Ok(pairing) = dev_info.Pairing() {
             let is_paired = pairing.IsPaired().unwrap_or(false);
             if !is_paired {
-                logger::log("pair", format!("Initiating PairAsync for {address:012X}"));
-                let res = wait_op(
-                    pairing.PairAsync().map_err(|e| e.to_string())?,
-                    std::time::Duration::from_secs(20),
-                )
-                .map_err(|e| format!("Pairing failed: {e}"))?;
-                let status = res.Status().map(|s| s.0).unwrap_or(-1);
-                logger::log("pair", format!("PairAsync status={status}"));
+                logger::log(
+                    "pair",
+                    format!("Initiating silent custom pairing for {address:012X}"),
+                );
+                if let Ok(custom) = pairing.Custom() {
+                    let handler = TypedEventHandler::<
+                        DeviceInformationCustomPairing,
+                        DevicePairingRequestedEventArgs,
+                    >::new(|_sender, args| {
+                        if let Some(args) = args.as_ref() {
+                            let _ = args.Accept();
+                        }
+                        Ok(())
+                    });
+                    let token = custom
+                        .PairingRequested(&handler)
+                        .map_err(|e| format!("PairingRequested hook failed: {e}"))?;
+                    let res = wait_op(
+                        custom
+                            .PairAsync(
+                                DevicePairingKinds::ConfirmOnly | DevicePairingKinds::ProvidePin,
+                            )
+                            .map_err(|e| e.to_string())?,
+                        std::time::Duration::from_secs(20),
+                    )
+                    .map_err(|e| format!("Silent pairing failed: {e}"))?;
+                    let _ = custom.RemovePairingRequested(token);
+                    let status = res.Status().map(|s| s.0).unwrap_or(-1);
+                    logger::log("pair", format!("Custom PairAsync status={status}"));
+                }
             }
         }
     }

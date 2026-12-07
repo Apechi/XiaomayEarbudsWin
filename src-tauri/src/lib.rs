@@ -4,9 +4,11 @@ pub mod bt;
 pub mod config;
 pub mod logger;
 mod manager;
+pub mod model_assets;
+pub mod single_instance;
 pub mod volume;
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use manager::{ConnState, ConnectionManager};
@@ -24,9 +26,12 @@ pub struct AppState {
     pub manager: ConnectionManager,
     pub config: Mutex<config::AppConfig>,
     pub connected_device_name: Mutex<Option<String>>,
+    pub connected_device_addr: Mutex<Option<u64>>,
     pub manual_disconnect_addr: Mutex<Option<u64>>,
+    pub manual_disconnect_off_ticks: Mutex<u32>,
     pub popup_shown_for_session: AtomicBool,
     pub popup_pinned: AtomicBool,
+    pub popup_seq: AtomicU64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -65,11 +70,14 @@ pub struct FlyoutPayload {
     pub muted: bool,
     pub reverb_enabled: bool,
     pub reverb_preset_id: Option<String>,
+    pub poster: Option<String>,
     pub mode: String, // "auto" | "hover" | "pinned"
+    pub seq: u64,
 }
 
 fn build_flyout_payload(app: &AppHandle, mode: &str, preview_if_disconnected: bool) -> FlyoutPayload {
     let st = app.state::<AppState>();
+    let seq = st.popup_seq.fetch_add(1, Ordering::SeqCst) + 1;
     let conn = st.manager.state();
     let vol = volume::get_volume().unwrap_or(volume::VolumeState {
         level: 50,
@@ -89,6 +97,13 @@ fn build_flyout_payload(app: &AppHandle, mode: &str, preview_if_disconnected: bo
             .and_then(|g| g.clone())
             .or_else(|| conn.model.clone())
             .unwrap_or_else(|| "Xiaomi Earbuds".to_string());
+        let model_key = conn.model.as_deref().unwrap_or(dev_name.as_str());
+        let poster = model_assets::resolve_model_media(
+            model_key,
+            conn.state.device_id.as_deref(),
+            false,
+        )
+        .poster;
         FlyoutPayload {
             language,
             name: dev_name,
@@ -105,13 +120,16 @@ fn build_flyout_payload(app: &AppHandle, mode: &str, preview_if_disconnected: bo
             muted: vol.muted,
             reverb_enabled: apo_cfg.enabled,
             reverb_preset_id: apo_cfg.preset_id,
+            poster,
             mode: mode.to_string(),
+            seq,
         }
     } else if preview_if_disconnected {
+        let poster = model_assets::resolve_model_media("REDMI Buds 8", None, false).poster;
         FlyoutPayload {
             language,
             name: "REDMI Buds 8".to_string(),
-            model: Some("Redmi Buds".to_string()),
+            model: Some("REDMI Buds 8".to_string()),
             left: Some(90),
             right: Some(85),
             case: Some(72),
@@ -124,7 +142,9 @@ fn build_flyout_payload(app: &AppHandle, mode: &str, preview_if_disconnected: bo
             muted: vol.muted,
             reverb_enabled: apo_cfg.enabled,
             reverb_preset_id: apo_cfg.preset_id,
+            poster,
             mode: mode.to_string(),
+            seq,
         }
     } else {
         FlyoutPayload {
@@ -143,7 +163,9 @@ fn build_flyout_payload(app: &AppHandle, mode: &str, preview_if_disconnected: bo
             muted: vol.muted,
             reverb_enabled: apo_cfg.enabled,
             reverb_preset_id: apo_cfg.preset_id,
+            poster: None,
             mode: mode.to_string(),
+            seq,
         }
     }
 }
@@ -158,18 +180,56 @@ fn connect_internal(app: &AppHandle, address: u64, name: String) -> Result<bool,
         .connect(address, &name, move |event| {
             let st = event_app.state::<AppState>();
             match &event {
+                bt::session::SessionEvent::Connected => {
+                    let conn = st.manager.state();
+                    let model = conn.model.unwrap_or_else(|| name_for_save.clone());
+                    let poster = model_assets::resolve_model_media(
+                        &model,
+                        conn.state.device_id.as_deref(),
+                        false,
+                    )
+                    .poster;
+                    let _ = event_app.emit(
+                        "buds-model",
+                        serde_json::json!({ "model": model, "poster": poster }),
+                    );
+                }
                 bt::session::SessionEvent::Authenticated => {
-                    config::save_last_device(&config::LastDevice {
+                    let conn = st.manager.state();
+                    let model = conn.model.unwrap_or_else(|| name_for_save.clone());
+                    let poster = model_assets::resolve_model_media(
+                        &model,
+                        conn.state.device_id.as_deref(),
+                        false,
+                    )
+                    .poster;
+                    let _ = event_app.emit(
+                        "buds-model",
+                        serde_json::json!({ "model": model, "poster": poster }),
+                    );
+                    let last_dev = config::LastDevice {
                         address,
                         name: name_for_save.clone(),
-                    });
+                    };
+                    if let Ok(mut cfg) = st.config.lock() {
+                        cfg.last_device = Some(last_dev.clone());
+                        config::save_config(&cfg);
+                    } else {
+                        config::save_last_device(&last_dev);
+                    }
                     if let Ok(mut dev) = st.connected_device_name.lock() {
                         *dev = Some(name_for_save.clone());
+                    }
+                    if let Ok(mut dev_addr) = st.connected_device_addr.lock() {
+                        *dev_addr = Some(address);
                     }
                     if let Ok(mut manual) = st.manual_disconnect_addr.lock() {
                         if *manual == Some(address) {
                             *manual = None;
                         }
+                    }
+                    if let Ok(mut ticks) = st.manual_disconnect_off_ticks.lock() {
+                        *ticks = 0;
                     }
                     st.popup_shown_for_session.store(false, Ordering::SeqCst);
 
@@ -197,9 +257,11 @@ fn connect_internal(app: &AppHandle, address: u64, name: String) -> Result<bool,
                     if let Ok(mut dev) = st.connected_device_name.lock() {
                         *dev = None;
                     }
+                    if let Ok(mut dev_addr) = st.connected_device_addr.lock() {
+                        *dev_addr = None;
+                    }
                     st.popup_shown_for_session.store(false, Ordering::SeqCst);
                 }
-                _ => {}
             }
             update_tray_battery(&event_app, &event);
             let _ = event_app.emit("buds-event", event);
@@ -394,12 +456,29 @@ fn export_diagnostics(state: State<AppState>) -> Result<String, String> {
 
 #[tauri::command]
 fn disconnect_buds(state: State<AppState>) -> Result<(), String> {
-    if let Ok(cfg) = state.config.lock() {
-        if let Some(last) = &cfg.last_device {
-            if let Ok(mut manual) = state.manual_disconnect_addr.lock() {
-                *manual = Some(last.address);
-            }
+    let active_addr = state
+        .connected_device_addr
+        .lock()
+        .ok()
+        .and_then(|g| *g)
+        .or_else(|| {
+            state
+                .config
+                .lock()
+                .ok()
+                .and_then(|c| c.last_device.as_ref().map(|d| d.address))
+        });
+    if let Some(addr) = active_addr {
+        if let Ok(mut manual) = state.manual_disconnect_addr.lock() {
+            *manual = Some(addr);
         }
+        if let Ok(mut ticks) = state.manual_disconnect_off_ticks.lock() {
+            *ticks = 0;
+        }
+        logger::log(
+            "connect",
+            format!("Manual disconnect requested for {:012X}; suppressing auto-reconnect", addr),
+        );
     }
     state.manager.disconnect()
 }
@@ -433,6 +512,16 @@ fn set_gesture(state: State<AppState>, interaction: u8, left: bool, value: u8) -
 #[tauri::command]
 fn set_bool_config(state: State<AppState>, config_id: u8, value: bool) -> Result<(), String> {
     state.manager.set_bool_config(config_id, value)
+}
+
+#[tauri::command]
+fn set_ear_detection(state: State<AppState>, enabled: bool) -> Result<(), String> {
+    state.manager.set_ear_detection(enabled)
+}
+
+#[tauri::command]
+fn find_earbuds(state: State<AppState>, start: bool, target: u8) -> Result<(), String> {
+    state.manager.find_earbuds(start, target)
 }
 
 #[tauri::command]
@@ -595,6 +684,30 @@ fn install_apo() -> Result<String, String> {
 }
 
 #[tauri::command]
+async fn get_model_media(
+    state: State<'_, AppState>,
+    model: String,
+) -> Result<model_assets::ModelMedia, String> {
+    let detected_id = state.manager.state().state.device_id.clone();
+    let media = tauri::async_runtime::spawn_blocking(move || {
+        model_assets::resolve_model_media(&model, detected_id.as_deref(), true)
+    })
+    .await
+    .unwrap_or_else(|_| model_assets::ModelMedia::default_fallback());
+    Ok(media)
+}
+
+#[tauri::command]
+fn get_popup_payload(app: AppHandle) -> FlyoutPayload {
+    let mode = if app.state::<AppState>().popup_pinned.load(Ordering::SeqCst) {
+        "pinned"
+    } else {
+        "auto"
+    };
+    build_flyout_payload(&app, mode, false)
+}
+
+#[tauri::command]
 fn show_popup_now(app: AppHandle) -> Result<(), String> {
     let payload = build_flyout_payload(&app, "auto", true);
     show_flyout_window(&app, payload, false)
@@ -610,8 +723,7 @@ fn hide_popup(app: AppHandle) {
     }
 }
 
-#[tauri::command]
-fn show_main_window(app: AppHandle) {
+pub fn show_main_window_internal(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
         let _ = w.unminimize();
@@ -620,6 +732,11 @@ fn show_main_window(app: AppHandle) {
     if let Some(p) = app.get_webview_window("popup") {
         let _ = p.hide();
     }
+}
+
+#[tauri::command]
+fn show_main_window(app: AppHandle) {
+    show_main_window_internal(&app);
 }
 
 fn update_tray_battery(app: &AppHandle, event: &bt::session::SessionEvent) {
@@ -688,8 +805,18 @@ fn start_auto_connect_watcher(app: AppHandle) {
                 if let Ok(mut manual) = st.manual_disconnect_addr.lock() {
                     if let Some(addr) = *manual {
                         let still_bt = devices.iter().any(|d| d.address == addr && d.connected);
-                        if !still_bt {
-                            *manual = None;
+                        if let Ok(mut ticks) = st.manual_disconnect_off_ticks.lock() {
+                            if still_bt {
+                                *ticks = 0;
+                            } else {
+                                *ticks = ticks.saturating_add(1);
+                                // Require >= 3 consecutive disconnected polls (~15s) before
+                                // re-enabling auto-connect, so brief BT flickers never bounce back.
+                                if *ticks >= 3 {
+                                    *manual = None;
+                                    *ticks = 0;
+                                }
+                            }
                         }
                     }
                 }
@@ -829,6 +956,11 @@ fn setup_tray(app: &AppHandle, lang: &str) -> tauri::Result<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let Some(instance_guard) = single_instance::acquire_or_wake() else {
+        // Another instance is already running and has been signaled to show its window.
+        return;
+    };
+
     let initial_cfg = config::load_config();
     let launched_minimized = std::env::args().any(|a| a == "--minimized");
 
@@ -838,11 +970,18 @@ pub fn run() {
             manager: ConnectionManager::new(),
             config: Mutex::new(initial_cfg.clone()),
             connected_device_name: Mutex::new(None),
+            connected_device_addr: Mutex::new(None),
             manual_disconnect_addr: Mutex::new(None),
+            manual_disconnect_off_ticks: Mutex::new(0),
             popup_shown_for_session: AtomicBool::new(false),
             popup_pinned: AtomicBool::new(false),
+            popup_seq: AtomicU64::new(0),
         })
         .setup(move |app| {
+            single_instance::start_wake_listener(&instance_guard, app.handle().clone());
+            // Keep the mutex guard alive for the lifetime of the app.
+            std::mem::forget(instance_guard);
+
             setup_tray(app.handle(), &initial_cfg.language)?;
 
             if !launched_minimized && !initial_cfg.start_minimized {
@@ -872,6 +1011,23 @@ pub fn run() {
             }
             _ => {}
         })
+        .register_uri_scheme_protocol("model", |_ctx, req| {
+            let path = req.uri().path();
+            if let Some((bytes, mime)) = model_assets::read_model_file(path) {
+                tauri::http::Response::builder()
+                    .status(200)
+                    .header("Content-Type", mime)
+                    .header("Cache-Control", "public, max-age=31536000")
+                    .header("Access-Control-Allow-Origin", "*")
+                    .body(bytes)
+                    .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+            } else {
+                tauri::http::Response::builder()
+                    .status(404)
+                    .body(Vec::new())
+                    .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             scan_buds,
             connect_buds,
@@ -881,6 +1037,8 @@ pub fn run() {
             set_eq_curve,
             set_gesture,
             set_bool_config,
+            set_ear_detection,
+            find_earbuds,
             set_strength,
             connection_state,
             get_volume,
@@ -895,6 +1053,8 @@ pub fn run() {
             redetect_apo,
             open_apo_device_selector,
             install_apo,
+            get_model_media,
+            get_popup_payload,
             show_popup_now,
             hide_popup,
             show_main_window,

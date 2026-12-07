@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { applyDomI18n, Lang, normalizeLang, presetLabel, t } from "./i18n";
+import { mountHeroModelArt, stopHeroModelArt } from "./modelArt";
 import {
   createIcons,
   Plus,
@@ -515,15 +516,11 @@ const EFFECT_TOGGLES: [string, number][] = [
 function setToggle(id: string, value: boolean | null) {
   const el = document.getElementById(id) as HTMLInputElement | null;
   if (!el) return;
-  if (value === null) {
-    // Buds didn't answer for this config — not supported on this model.
-    el.disabled = true;
-    el.checked = false;
-    el.closest(".effect-tile")?.classList.add("unsupported");
-  } else {
-    el.disabled = false;
+  // Always keep every toggle enabled and interactive across all models.
+  el.disabled = false;
+  el.closest(".effect-tile")?.classList.remove("unsupported");
+  if (value !== null) {
     el.checked = value;
-    el.closest(".effect-tile")?.classList.remove("unsupported");
   }
 }
 
@@ -531,12 +528,8 @@ function setStrength(id: string, valId: string, value: number | null) {
   const inp = document.getElementById(id) as HTMLInputElement | null;
   const val = $(valId);
   if (!inp || !val) return;
-  if (value === null) {
-    inp.disabled = true;
-    inp.value = "0";
-    val.textContent = "–";
-  } else {
-    inp.disabled = false;
+  inp.disabled = false;
+  if (value !== null) {
     inp.value = String(value);
     val.textContent = String(value);
   }
@@ -556,17 +549,13 @@ function renderEffects(state: DeviceState) {
               : state.customized_anc;
     setToggle(id, value);
   }
-  // Strength sliders only make sense while Customized ANC is enabled.
-  const showStrength = state.customized_anc === true;
-  $("strength-card").classList.toggle("hidden", !showStrength);
-  if (showStrength) {
-    setStrength("strength-anc", "strength-anc-val", state.effect_strength_anc);
-    setStrength(
-      "strength-transparency",
-      "strength-transparency-val",
-      state.effect_strength_transparency,
-    );
-  }
+  setToggle("tg-wearing-detection", state.wearing_detection);
+  setStrength("strength-anc", "strength-anc-val", state.effect_strength_anc);
+  setStrength(
+    "strength-transparency",
+    "strength-transparency-val",
+    state.effect_strength_transparency,
+  );
 }
 
 function wireEffects() {
@@ -580,6 +569,16 @@ function wireEffects() {
       }
     });
   }
+  document
+    .getElementById("tg-wearing-detection")
+    ?.addEventListener("change", async (e) => {
+      const enabled = (e.currentTarget as HTMLInputElement).checked;
+      try {
+        await invoke("set_ear_detection", { enabled });
+      } catch (err) {
+        showError(String(err));
+      }
+    });
   for (const [id, target, valId] of [
     ["strength-anc", 1, "strength-anc-val"],
     ["strength-transparency", 2, "strength-transparency-val"],
@@ -594,6 +593,21 @@ function wireEffects() {
       }
     });
   }
+  document.getElementById("find-left-btn")?.addEventListener("click", () => {
+    void invoke("find_earbuds", { start: true, target: 1 }).catch((err) =>
+      showError(String(err)),
+    );
+  });
+  document.getElementById("find-right-btn")?.addEventListener("click", () => {
+    void invoke("find_earbuds", { start: true, target: 2 }).catch((err) =>
+      showError(String(err)),
+    );
+  });
+  document.getElementById("find-stop-btn")?.addEventListener("click", () => {
+    void invoke("find_earbuds", { start: false, target: 3 }).catch((err) =>
+      showError(String(err)),
+    );
+  });
 }
 
 function renderState(state: DeviceState) {
@@ -620,10 +634,28 @@ function renderState(state: DeviceState) {
   renderEffects(state);
 }
 
-function setConnected(model: string | null, subtitle?: string) {
+let lastMountedHeroModel: string | null = null;
+let currentPoster: string | null = null;
+
+function setConnected(
+  model: string | null,
+  subtitle?: string,
+  poster?: string | null,
+) {
   showError(null);
-  currentModel = model;
-  setHeader(model ?? t(currentLang, "app_title"), subtitle ?? t(currentLang, "connected"));
+  if (model) currentModel = model;
+  if (poster !== undefined) currentPoster = poster;
+  const activeModel = currentModel;
+  setHeader(
+    activeModel ?? t(currentLang, "app_title"),
+    subtitle ?? t(currentLang, "connected"),
+  );
+  const heroArt = document.querySelector<HTMLElement>(".hero-art");
+  const modelKey = `${(activeModel ?? "").trim()}|${currentPoster ?? ""}`;
+  if (heroArt && (activeModel || currentPoster) && lastMountedHeroModel !== modelKey) {
+    lastMountedHeroModel = modelKey;
+    void mountHeroModelArt(heroArt, activeModel, currentPoster);
+  }
   setView(true);
 }
 
@@ -631,6 +663,11 @@ function setDisconnected() {
   currentAnc = null;
   currentFirmware = null;
   currentModel = null;
+  currentPoster = null;
+  lastMountedHeroModel = null;
+  stopHeroModelArt();
+  const heroArt = document.querySelector<HTMLElement>(".hero-art");
+  if (heroArt) heroArt.innerHTML = "";
   setHeader(t(currentLang, "app_title"), "");
   setView(false);
 }
@@ -821,6 +858,8 @@ window.addEventListener("DOMContentLoaded", () => {
   wireMainVolume();
   wireGlobalFx();
   wireAppSettings();
+  renderLangToggle(currentLang);
+  applyAppLanguage(currentLang);
   void loadAppSettingsAndApo();
   void refreshMainVolume();
 
@@ -829,6 +868,14 @@ window.addEventListener("DOMContentLoaded", () => {
       await invoke("disconnect_buds");
     } catch (e) {
       showError(String(e));
+    }
+  });
+
+  listen<{ model: string; poster: string | null }>("buds-model", (ev) => {
+    currentModel = ev.payload.model;
+    currentPoster = ev.payload.poster;
+    if (isConnected) {
+      setConnected(currentModel, undefined, currentPoster);
     }
   });
 
@@ -841,9 +888,11 @@ window.addEventListener("DOMContentLoaded", () => {
         break;
       case "authenticated":
         showError(null);
-        // State (model/firmware/battery) arrives via state_updated right after.
-        setConnected(currentModel);
+        setConnected(currentModel, undefined, currentPoster);
         renderHeroStatus();
+        if (!currentModel) {
+          void refreshState();
+        }
         break;
       case "state_updated":
         showError(null);
@@ -918,11 +967,25 @@ interface AppSettingsPayload {
   apo: ApoConfig;
 }
 
-let currentLang: Lang = "en";
+const LANG_STORAGE_KEY = "xiaomibuds_lang";
+let currentLang: Lang = (() => {
+  try {
+    const saved = window.localStorage.getItem(LANG_STORAGE_KEY);
+    if (saved === "zh" || saved === "en") return saved;
+  } catch {
+    /* ignore */
+  }
+  return navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en";
+})();
 let lastApoStatus: ApoStatus | null = null;
 
 function applyAppLanguage(lang: Lang) {
   currentLang = lang;
+  try {
+    window.localStorage.setItem(LANG_STORAGE_KEY, lang);
+  } catch {
+    /* ignore */
+  }
   applyDomI18n(lang);
   if (isConnected) {
     setHeader(currentModel ?? t(lang, "app_title"), t(lang, "connected"));

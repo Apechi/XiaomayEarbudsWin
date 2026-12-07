@@ -1,113 +1,92 @@
 <div align="center">
 
-# XiaomayEarbudsWin
+# Xiaomi Earbuds for Windows (XiaomayEarbudsWin)
 
-**A Windows desktop companion for Redmi / Xiaomi Buds — battery, noise control & live sync, straight from the desktop.**
+**A fast, native Windows desktop companion for Xiaomi / Redmi TWS Earbuds — live battery, ANC, 10-band EQ, silent in-app pairing, tray quick flyout & system-wide convolution reverb.**
 
-[![Release](https://img.shields.io/badge/release-v0.0.1-2f6ff2)](https://github.com/Apechi/XiaomayEarbudsWin/releases)
+**小米 / 红米耳机 Windows 桌面端伴侣 — 实时电量、降噪切换、10 段均衡器、应用内静默配对、托盘快捷浮窗与全局卷积混响。**
+
+[![Release](https://img.shields.io/badge/release-v0.3.0-2f6ff2)](https://github.com/Hona-Cao/XiaomayEarbudsWin/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078d4)](#)
 [![Built with](https://img.shields.io/badge/built%20with-Tauri%202%20%C2%B7%20Rust-ffc131)](#)
+[![License](https://img.shields.io/badge/license-MIT-2eb66b)](LICENSE)
 
 </div>
 
 ---
 
-**Xiaomi Earbuds** brings the companion-app experience of Redmi / Xiaomi TWS earbuds to Windows.
-It speaks the earbuds' own Bluetooth Classic control protocol (RFCOMM) directly. Gives you live battery, noise-control switching
-and device status in a native desktop window.
+## Highlights / 核心特性
 
-> **Tested end-to-end on Redmi Buds 8 Lite**, and built to work across the Redmi Buds
-> 3 Pro — 8 series protocol family.
+- **Dual-Chip Protocol Engine (BES + Airoha) / 双芯片协议支持**
+  - Direct Bluetooth Classic RFCOMM communication (`0xFD2D` / `0x1101` / `0xAF00` fallback) with fixed SAFER+ mutual authentication (`rotate_right(5)`), supporting both **BES** (e.g. **REDMI Buds 8**) and strict-auth **Airoha** (e.g. **Redmi Buds 5 Pro Gaming**) models.
+  - Smart initial-sync retry during active A2DP music playback and reliable manual-disconnect suppression (never auto-reconnects right after clicking Disconnect).
+- **Silent In-App Bluetooth Pairing / 应用内静默配对**
+  - Live nearby Bluetooth inquiry scan + WinRT `DeviceInformationCustomPairing` silent pairing & automatic A2DP/HFP audio profile activation — no jarring Windows OS pairing popup.
+- **Native Tray Quick Flyout & System Volume / 托盘快捷浮窗与系统音量**
+  - Left-click tray icon to toggle an always-on-top, frameless quick panel with live Left / Right / Case battery, ANC switching, native Windows Core Audio master volume & mute, and global reverb toggle.
+  - Automatic first-connect popup with instant cold-start state sync; right-click for native menu; double-click to open main window.
+- **Global System-Wide Convolution Reverb (Equalizer APO) / 全局系统混响**
+  - Built-in **13 studio impulse response presets** (from `any-listen`) + custom `.wav` import, calibrated W3C `ConvolverNode` RMS normalization, automatic `44.1 kHz` / `48 kHz` sample-rate matching, one-click Equalizer APO installer, and `DeviceSelector.exe` launcher.
+- **Full Earbud Controls / 全功能耳机控制**
+  - **Noise Control**: Off / Noise Cancellation / Transparency (two-way live sync) + Adaptive ANC / Customized ANC + effect strength sliders.
+  - **Equalizer**: Presets + 10-band live custom curve (`62 Hz – 16 kHz`).
+  - **Audio Effects & Utilities**: Wearing detection, Find earbuds (Ring L / Ring R / Stop), Dual connection, Adaptive sound, Auto answer, and full Left/Right Gesture customization.
+- **Official Transparent Model Imagery / 官方透明耳机渲染图**
+  - Automatically detects hardware model & colorway and fetches a lightweight single transparent `.webp` render (~15 KB) on demand — zero animation overhead, zero wrong-model flash.
+- **100% Bilingual (EN / 中文) & Portable / 完整中英双语便携版**
+  - Instant EN/ZH switching across main window, flyout, and tray menu with persistent `config.json`, single-instance lock, Windows autostart (`--minimized`), and one-click Diagnostics log export.
 
-## Features
+---
 
-- **Live battery** — Left / Right / Case, updated in real time as the buds report state
-  (the case slot appears automatically while the buds are docked)
-- **Noise control** — Off / Noise cancellation / Transparency, two-way synced:
-  switch it from the app *or* by long-pressing the buds themselves
-- **Instant discovery** — scans the Windows Bluetooth radio cache, so buds appear
-  in under a second (no 60-second BLE-style enumeration)
-- **No pairing required** — authenticates with the buds' own challenge/response handshake
-- **Multi-model support** — device profiles for the Redmi Buds family, with a generic
-  fallback so unknown future models still work for battery + ANC
-- **Auto-reconnect** — remembers your buds and reconnects on app start
-- **Tray-friendly** — close to tray, keep managing your buds in the background
-- **Lightweight** — a single ~8 MB binary, powered by Tauri 2 + Rust
+## Download & Install / 下载与使用
 
-## Install
+Grab the latest portable ZIP from [**Releases**](https://github.com/Hona-Cao/XiaomayEarbudsWin/releases):
 
-Grab the latest installer from the
-[**Releases**](https://github.com/Apechi/XiaomayEarbudsWin/releases) page:
+1. Unzip `XiaomiEarbuds-Win-Portable-v0.3.0.zip` to any writable folder (e.g. `D:\Apps\XiaomiEarbuds`).
+2. Run `XiaomiEarbuds.exe` — settings are stored portably in `config.json` right next to the executable.
+3. *(Optional, for Global Reverb)* Open **Global Reverb → Install Equalizer APO**, then click **Select devices** to check your earbuds once in Equalizer APO's `DeviceSelector.exe`.
 
-| File | Type |
-|---|---|
-| `Xiaomi.Earbuds_x.x.x_x64-setup.exe` | NSIS installer (recommended) |
-| `Xiaomi.Earbuds_x.x.x_x64_en-US.msi` | MSI package |
+> **Requirements:** Windows 10 / 11 (x64) with Bluetooth.
 
-> **Requirements:** Windows 10/11 with Bluetooth, and your buds must have been
-> connected (or at least seen) by Windows at least once. If they don't show up,
-> wake them out of the case and rescan.
+---
 
-## Build from source
+## Tested Devices / 已实测设备
 
-```bash
-git clone https://github.com/Apechi/XiaomayEarbudsWin.git
+| Device | Chip / Protocol | Status |
+|---|---|---|
+| **REDMI Buds 8** | BES (`VID 0x02B0`) | End-to-end verified |
+| **Redmi Buds 5 Pro Gaming** | Airoha (`VID 0x0094`) | End-to-end verified |
+| **Redmi Buds 8 Lite / Active / Pro** | BES / Redmi Buds family | Supported |
+| **Redmi Buds 6 / 6 Pro / 5 Pro / 4 / 3 Pro** | Redmi Buds family | Supported |
+| **Other Xiaomi / Redmi TWS** | Generic fallback | Battery + ANC supported |
+
+---
+
+## Build from Source / 从源码编译
+
+Requires **Node.js**, **Rust**, and **Visual Studio Build Tools (MSVC x64)**:
+
+```cmd
+git clone https://github.com/Hona-Cao/XiaomayEarbudsWin.git
 cd XiaomayEarbudsWin
 npm install
 
-# dev (requires the Rust toolchain + MSVC Build Tools)
-npm run tauri dev
-
-# release installers
-npm run tauri build
+:: Build portable release -> dist-portable\XiaomiEarbuds\XiaomiEarbuds.exe
+build-portable.cmd
 ```
 
-## How it works
+---
 
-The buds expose a custom RFCOMM service (`0000fd2d-0000-1000-8000-00805f9b34fb`)
-over Bluetooth Classic — the same channel the official Android app uses. This project:
+## Credits & Attribution / 致谢
 
-1. **Discovers** buds via the Win32 Bluetooth radio cache
-2. **Connects** over RFCOMM using the WinRT `RfcommDeviceService` + `StreamSocket` APIs
-3. **Authenticates** with a custom SAFER+ challenge/response handshake
-4. **Speaks** a length-framed binary protocol (`FE DC BA … EF`) with TLV payloads for
-   battery, firmware, ANC and configuration — with the proper ACKs so the buds
-   don't drop the session
+- Originally forked from [**Apechi/XiaomayEarbudsWin**](https://github.com/Apechi/XiaomayEarbudsWin) (MIT) and extensively expanded for multi-chip support, silent pairing, tray flyout, global APO reverb, full i18n, and portable distribution.
+- [**Gadgetbridge**](https://codeberg.org/Freeyourgadget/Gadgetbridge) — Bluetooth protocol & SAFER+ authentication research.
+- [**any-listen**](https://github.com/any-listen) — 13 calibrated convolution reverb impulse responses.
+- [**Tauri 2**](https://tauri.app) & [**Lucide**](https://lucide.dev) — Desktop framework and icons.
 
-The protocol notes live in [`docs/PROTOCOL.md`](docs/PROTOCOL.md) and are based on the
-outstanding community reverse-engineering done by
-[**Gadgetbridge**](https://codeberg.org/Freeyourgadget/Gadgetbridge)
-(AGPL — this project is a clean-room Rust reimplementation of the protocol ideas).
+## Disclaimer / 免责声明
 
-## Supported devices
-
-| Device | Status |
-|---|---|
-| Redmi Buds 8 Lite | Fully tested |
-| Redmi Buds 8 Active | Same protocol family |
-| Redmi Buds 6 / 6 Active / 6 Play | Profiled |
-| Redmi Buds 5 Pro / 4 Active / 3 Pro | Profiled |
-| Unknown Redmi / Xiaomi buds | Generic profile (battery + ANC) |
-
-## Disclaimer
-
-This is a **community project** and is **not affiliated with, endorsed by, or connected to
-Xiaomi Corporation or Redmi in any way.** "Xiaomi", "Redmi" and "Mi" are trademarks of their
-respective owners and are used here solely to identify device compatibility
-(nominative use). No Xiaomi software, firmware, or proprietary code is included or
-distributed in this repository.
-
-Product imagery is used for identification purposes only; see credits below.
-
-## Credits
-
-- [**Gadgetbridge**](https://codeberg.org/Freeyourgadget/Gadgetbridge) — the protocol
-  reverse-engineering that made this possible
-- [**Lucide**](https://lucide.dev) — UI icons
-- [**Tauri**](https://tauri.app) — app framework
-- Buds product image courtesy of [LMT e-shop](https://www.mmedia.lv/), used for device
-  identification only. All product names, logos and images are property of their
-  respective owners.
+This is an independent open-source community project and is **not affiliated with or endorsed by Xiaomi Corporation or Redmi**. All product names and trademarks belong to their respective owners.
 
 ## License
 

@@ -219,6 +219,26 @@ impl ConnectionManager {
         }
     }
 
+    pub fn set_ear_detection(&self, enabled: bool) -> Result<(), String> {
+        let inner = self.inner.lock().unwrap();
+        match &inner.cmd_tx {
+            Some(tx) => tx
+                .send(SessionCommand::SetEarDetection(enabled))
+                .map_err(|e| e.to_string()),
+            None => Err("not connected".into()),
+        }
+    }
+
+    pub fn find_earbuds(&self, start: bool, target: u8) -> Result<(), String> {
+        let inner = self.inner.lock().unwrap();
+        match &inner.cmd_tx {
+            Some(tx) => tx
+                .send(SessionCommand::FindEarbuds { start, target })
+                .map_err(|e| e.to_string()),
+            None => Err("not connected".into()),
+        }
+    }
+
     pub fn set_strength(&self, target: u8, mode: u8) -> Result<(), String> {
         let inner = self.inner.lock().unwrap();
         match &inner.cmd_tx {

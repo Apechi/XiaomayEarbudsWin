@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { applyDomI18n, Lang, normalizeLang, presetLabel, t } from "./i18n";
+import { resolveModelPoster } from "./modelArt";
 
 interface FlyoutPayload {
   language: string;
@@ -18,7 +19,9 @@ interface FlyoutPayload {
   muted: boolean;
   reverb_enabled: boolean;
   reverb_preset_id: string | null;
+  poster?: string | null;
   mode: "auto" | "hover" | "pinned" | "docked";
+  seq?: number;
 }
 
 interface DeviceState {
@@ -132,6 +135,28 @@ function render(p: FlyoutPayload) {
   lastReverbPresetId = p.reverb_preset_id;
 
   applyLanguage(normalizeLang(p.language));
+  const modelKey = p.model || p.name;
+  const artImg = document.getElementById("p-art-img") as HTMLImageElement | null;
+  const artFallback = document.getElementById("p-art-fallback");
+  const applyPoster = (url: string | null) => {
+    if (!artImg) return;
+    if (url) {
+      artImg.src = url;
+      artImg.style.display = "block";
+      if (artFallback) artFallback.style.display = "none";
+    } else {
+      artImg.removeAttribute("src");
+      artImg.style.display = "none";
+      if (artFallback) artFallback.style.display = "block";
+    }
+  };
+  if (p.poster) {
+    applyPoster(p.poster);
+  } else if (modelKey) {
+    void resolveModelPoster(modelKey).then(applyPoster);
+  } else {
+    applyPoster(null);
+  }
   $("p-dot").classList.toggle("on", p.connected);
   setBatt("p-left", p.left, p.left_charging);
   setBatt("p-right", p.right, p.right_charging);
@@ -246,4 +271,10 @@ window.addEventListener("DOMContentLoaded", () => {
     lastReverbPresetId = ev.payload.preset_id;
     renderReverb();
   });
+
+  // Immediately pull current live state on webview cold-start so popup is always
+  // 100% synchronized with the main window even if initial push events fired before boot.
+  void invoke<FlyoutPayload>("get_popup_payload")
+    .then(render)
+    .catch(() => {});
 });

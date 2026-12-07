@@ -32,6 +32,8 @@ pub enum SessionCommand {
     SetEqCurve([i8; 10]),
     SetGesture { interaction: u8, left: bool, value: u8 },
     SetBoolConfig { config_id: u8, value: bool },
+    SetEarDetection(bool),
+    FindEarbuds { start: bool, target: u8 },
     SetStrength { target: u8, mode: u8 },
     Disconnect,
 }
@@ -111,11 +113,16 @@ fn run_session_inner(
 
     send(&writer, &proto.encode_start_authentication().encode())?;
 
-    let mut authenticated = false;
+    let mut phone_authed = false;
+    let mut buds_authed = false;
     let mut auth_deadline = 0u32; // ticks of LOOP_TICK (50ms); 8s = 160 ticks
-    while !authenticated {
+    while !(phone_authed && buds_authed) {
         auth_deadline += 1;
         if auth_deadline > 160 {
+            // Fallback: if one side completed and the other never sent a challenge, proceed.
+            if phone_authed || buds_authed {
+                break;
+            }
             return Err(Error::new(HRESULT(-2), "authentication timed out"));
         }
         if !handle_commands(cmd_rx, &mut proto, &mut state, &writer, event_tx) {
@@ -124,9 +131,15 @@ fn run_session_inner(
         match chunk_rx.recv_timeout(LOOP_TICK) {
             Ok(Ok(bytes)) => {
                 for msg in Message::split_piggybacked(&bytes) {
-                    if process_message(msg, &mut proto, &mut state, &writer, event_tx)? {
-                        authenticated = true;
-                    }
+                    process_message(
+                        msg,
+                        &mut proto,
+                        &mut state,
+                        &writer,
+                        event_tx,
+                        &mut phone_authed,
+                        &mut buds_authed,
+                    )?;
                 }
             }
             Ok(Err(e)) => return Err(e),
@@ -139,21 +152,53 @@ fn run_session_inner(
 
     let _ = event_tx.send(SessionEvent::Authenticated);
 
-    // Ask the buds for their current EQ preset, gestures, and the audio
-    // effect configs this model answers.
-    for id in [0x07u8, 0x02, 0x04, 0x29, 0x03, 0x25, 0x3b, 0x0b] {
-        let _ = send(&writer, &proto.encode_get_config(id).encode());
-    }
+    // Mutual authentication is now complete (required by Airoha chips like Redmi Buds 5 Pro Gaming).
+    // Request device info, run info, and supported configs with gentle pacing.
+    let send_initial_queries = |proto: &mut Protocol| {
+        let _ = send(&writer, &proto.encode_get_device_info().encode());
+        std::thread::sleep(Duration::from_millis(35));
+        let _ = send(&writer, &proto.encode_get_device_run_info().encode());
+        for id in [0x07u8, 0x02, 0x04, 0x06, 0x29, 0x03, 0x25, 0x3b, 0x0b] {
+            std::thread::sleep(Duration::from_millis(25));
+            let _ = send(&writer, &proto.encode_get_config(id).encode());
+        }
+    };
+    send_initial_queries(&mut proto);
 
     // ---- Main loop -------------------------------------------------------
+    // If A2DP music streaming or an abrupt app restart caused the earbuds to drop
+    // the initial query burst, retry up to 2 times (at 1.5s and 4.0s) until
+    // firmware or battery arrives — never polls periodically once synced.
+    let mut main_ticks: u32 = 0;
+    let mut retries_done: u8 = 0;
     loop {
         if !handle_commands(cmd_rx, &mut proto, &mut state, &writer, event_tx) {
             break;
         }
+        main_ticks = main_ticks.saturating_add(1);
+        let synced = state.firmware.is_some()
+            || state.battery.left.is_some()
+            || state.battery.right.is_some();
+        if !synced && ((retries_done == 0 && main_ticks >= 30) || (retries_done == 1 && main_ticks >= 80)) {
+            retries_done += 1;
+            crate::logger::log(
+                "proto",
+                format!("No device info yet after {}ms; retrying initial sync (#{retries_done})", main_ticks * 50),
+            );
+            send_initial_queries(&mut proto);
+        }
         match chunk_rx.recv_timeout(LOOP_TICK) {
             Ok(Ok(bytes)) => {
                 for msg in Message::split_piggybacked(&bytes) {
-                    process_message(msg, &mut proto, &mut state, &writer, event_tx)?;
+                    process_message(
+                        msg,
+                        &mut proto,
+                        &mut state,
+                        &writer,
+                        event_tx,
+                        &mut phone_authed,
+                        &mut buds_authed,
+                    )?;
                 }
             }
             Ok(Err(e)) => return Err(e),
@@ -194,10 +239,43 @@ fn handle_commands(
                         .encode_set_integer_config(config_id, if value { 1 } else { 0 })
                         .encode(),
                 );
+                match config_id {
+                    0x04 => state.double_connection = Some(value),
+                    0x29 => state.adaptive_sound = Some(value),
+                    0x03 => state.auto_answer = Some(value),
+                    0x25 => state.adaptive_anc = Some(value),
+                    0x3b => state.customized_anc = Some(value),
+                    _ => {}
+                }
+                let _ = event_tx.send(SessionEvent::StateUpdated {
+                    state: state.clone(),
+                });
                 let _ = send(writer, &proto.encode_get_config(config_id).encode());
+            }
+            SessionCommand::SetEarDetection(enabled) => {
+                let _ = send(writer, &proto.encode_set_ear_detection(enabled).encode());
+                state.wearing_detection = Some(enabled);
+                let _ = event_tx.send(SessionEvent::StateUpdated {
+                    state: state.clone(),
+                });
+            }
+            SessionCommand::FindEarbuds { start, target } => {
+                // Always send stop before starting a new ring (matches Gadgetbridge).
+                let _ = send(writer, &proto.encode_find_earbuds(false, 3).encode());
+                if start {
+                    let _ = send(writer, &proto.encode_find_earbuds(true, target).encode());
+                }
             }
             SessionCommand::SetStrength { target, mode } => {
                 let _ = send(writer, &proto.encode_set_strength(target, mode).encode());
+                match target {
+                    1 => state.effect_strength_anc = Some(mode),
+                    2 => state.effect_strength_transparency = Some(mode),
+                    _ => {}
+                }
+                let _ = event_tx.send(SessionEvent::StateUpdated {
+                    state: state.clone(),
+                });
                 let _ = send(writer, &proto.encode_get_config(0x0b).encode());
             }
             SessionCommand::Disconnect => {
@@ -216,12 +294,20 @@ fn handle_commands(
             }
             SessionCommand::SetEqPreset(preset) => {
                 let _ = send(writer, &proto.encode_eq_preset(preset).encode());
-                // Verify: ask the buds back for the preset so the UI reflects
-                // what they actually accepted.
+                state.eq_preset = Some(preset);
+                let _ = event_tx.send(SessionEvent::StateUpdated {
+                    state: state.clone(),
+                });
+                std::thread::sleep(Duration::from_millis(50));
                 let _ = send(writer, &proto.encode_get_config(0x07).encode());
             }
             SessionCommand::SetEqCurve(bands) => {
                 let _ = send(writer, &proto.encode_eq_curve(&bands).encode());
+                state.eq_preset = Some(10);
+                let _ = event_tx.send(SessionEvent::StateUpdated {
+                    state: state.clone(),
+                });
+                std::thread::sleep(Duration::from_millis(50));
                 let _ = send(writer, &proto.encode_get_config(0x07).encode());
             }
         }
@@ -229,15 +315,35 @@ fn handle_commands(
     true
 }
 
-/// Returns true when the message completes authentication.
+fn hex_short(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .take(32)
+        .map(|b| format!("{b:02X}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn process_message(
     msg: Message,
     proto: &mut Protocol,
     state: &mut DeviceState,
     writer: &DataWriter,
     event_tx: &Sender<SessionEvent>,
-) -> Result<bool> {
-    let mut authenticated = false;
+    phone_authed: &mut bool,
+    buds_authed: &mut bool,
+) -> Result<()> {
+    crate::logger::log(
+        "proto",
+        format!(
+            "rx type=0x{:02X} op=0x{:02X} seq={} len={} data=[{}]",
+            msg.msg_type.code(),
+            msg.opcode_raw,
+            msg.sequence,
+            msg.payload.len(),
+            hex_short(&msg.payload)
+        ),
+    );
     match msg.opcode {
         Opcode::AuthChallenge => {
             if msg.msg_type == MessageType::Response {
@@ -258,13 +364,15 @@ fn process_message(
         }
         Opcode::AuthConfirm => {
             if msg.msg_type == MessageType::Response {
-                // First auth step done -> final confirmation + info requests.
-                send(writer, &proto.encode_auth_confirm_response(msg.sequence).encode())?;
-                send(writer, &proto.encode_get_device_info().encode())?;
-                send(writer, &proto.encode_get_device_run_info().encode())?;
-                authenticated = true;
+                // Buds accepted our AUTH_CONFIRM.
+                *phone_authed = true;
             } else {
-                send(writer, &proto.encode_auth_confirm_response(msg.sequence).encode())?;
+                // Buds sent EARBUDS_REQUEST AUTH_CONFIRM -> ACK it; mutual auth complete!
+                send(
+                    writer,
+                    &proto.encode_auth_confirm_response(msg.sequence).encode(),
+                )?;
+                *buds_authed = true;
             }
         }
         Opcode::GetDeviceInfo => {
@@ -293,7 +401,7 @@ fn process_message(
         }
         _ => {}
     }
-    Ok(authenticated)
+    Ok(())
 }
 
 fn send(writer: &DataWriter, bytes: &[u8]) -> Result<()> {

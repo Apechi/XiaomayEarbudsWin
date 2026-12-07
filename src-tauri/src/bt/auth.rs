@@ -83,7 +83,8 @@ impl SaferPlus {
 
         for key_idx in 1..17usize {
             for b in register.iter_mut() {
-                *b = b.rotate_left(5);
+                // Bluetooth SAFER+ rotates each byte right by 5 (left by 3): (b >>> 5) | (b << 3).
+                *b = b.rotate_right(5);
             }
             for (i, k) in keys[key_idx].iter_mut().enumerate() {
                 *k = register[(key_idx + i) % 17].wrapping_add(self.bias_matrix[key_idx - 1][i]);

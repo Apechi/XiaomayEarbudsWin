@@ -1,8 +1,8 @@
 [package]
 name = "app"
-version = "0.0.2"
-description = "A Tauri App"
-authors = ["you"]
+version = "0.3.0"
+description = "Xiaomi / Redmi Earbuds Windows Desktop Companion"
+authors = ["Hona-Cao"]
 edition = "2021"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
@@ -38,10 +38,11 @@ windows = { version = "0.62", features = [
   "Win32_Foundation",
   "Win32_Media_Audio",
   "Win32_Media_Audio_Endpoints",
+  "Win32_Security",
   "Win32_System_Com",
   "Win32_System_Com_StructuredStorage",
+  "Win32_System_Threading",
   "Win32_System_Variant",
-  "Win32_UI_WindowsAndMessaging",
 ] }
 windows-future = "0.3"
 windows-collections = "0.3"

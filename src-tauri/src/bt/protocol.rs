@@ -37,6 +37,10 @@ pub struct BatteryState {
 pub struct DeviceState {
     pub battery: BatteryState,
     pub firmware: Option<String>,
+    /// Auto-detected 8/10-hex Xiaomi Fast Connect Device ID (encodes exact model + colorway, e.g. "01013B02").
+    pub device_id: Option<String>,
+    /// Hardware VID/PID reported by GET_DEVICE_INFO TLV 0x03.
+    pub vid_pid: Option<String>,
     pub anc_mode: Option<u8>,
     pub wearing_detection: Option<bool>,
     pub eq_preset: Option<u8>,
@@ -138,6 +142,26 @@ impl Protocol {
             Opcode::Anc,
             self.next_seq(),
             vec![0x02, 0x04, mode as u8],
+        )
+    }
+
+    /// Ear / wearing detection: 0x00 = enabled, 0x01 = disabled (Gadgetbridge RedmiBudsProtocol).
+    pub fn encode_set_ear_detection(&mut self, enabled: bool) -> Message {
+        Message::new(
+            MessageType::PhoneRequest,
+            Opcode::Anc,
+            self.next_seq(),
+            vec![0x02, 0x06, if enabled { 0x00 } else { 0x01 }],
+        )
+    }
+
+    /// Find earbuds ring: target 1=Left, 2=Right, 3=Both.
+    pub fn encode_find_earbuds(&mut self, start: bool, target: u8) -> Message {
+        Message::new(
+            MessageType::PhoneRequest,
+            Opcode::SetConfig,
+            self.next_seq(),
+            vec![0x04, 0x00, 0x09, if start { 0x01 } else { 0x00 }, target],
         )
     }
 
@@ -252,10 +276,19 @@ impl Protocol {
         let mut fw = [0u8; 4];
         while i + 1 < payload.len() {
             let len = payload[i] as usize;
+            if len == 0 || i + 1 + len > payload.len() {
+                break;
+            }
             let index = payload[i + 1];
+            let data = &payload[i + 2..i + 1 + len];
+
+            // Log all GET_DEVICE_INFO TLVs for diagnostics & colorway verification.
+            let hex: String = data.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" ");
+            crate::logger::log("proto", format!("device_info TLV idx=0x{index:02X} len={} data={hex}", data.len()));
+
             match index {
-                0x01 if i + 2 + 4 <= payload.len() => {
-                    fw.copy_from_slice(&payload[i + 2..i + 6]);
+                0x01 if data.len() >= 4 => {
+                    fw.copy_from_slice(&data[..4]);
                     state.firmware = Some(format!(
                         "{}.{}.{}.{}",
                         (fw[0] >> 4) & 0xF,
@@ -264,10 +297,27 @@ impl Protocol {
                         fw[1] & 0xF
                     ));
                 }
-                0x07 if i + 2 + 3 <= payload.len() => {
-                    parse_battery(&payload[i + 2..i + 5], state);
+                0x03 if data.len() >= 4 => {
+                    state.vid_pid = Some(format!(
+                        "{:02X}{:02X}:{:02X}{:02X}",
+                        data[0], data[1], data[2], data[3]
+                    ));
+                    if state.device_id.is_none() {
+                        if let Some(id) = extract_xiaomi_device_id(data) {
+                            state.device_id = Some(id);
+                        }
+                    }
                 }
-                _ => {}
+                0x07 if data.len() >= 3 => {
+                    parse_battery(&data[..3], state);
+                }
+                _ => {
+                    if state.device_id.is_none() {
+                        if let Some(id) = extract_xiaomi_device_id(data) {
+                            state.device_id = Some(id);
+                        }
+                    }
+                }
             }
             i += len + 1;
         }
@@ -393,6 +443,45 @@ fn parse_battery(data: &[u8], state: &mut DeviceState) {
     (state.battery.left, state.battery.left_charging) = parse(data[0]);
     (state.battery.right, state.battery.right_charging) = parse(data[1]);
     (state.battery.case, state.battery.case_charging) = parse(data[2]);
+}
+
+/// Attempts to recognize an 8- or 10-hex-character Xiaomi Fast Connect Device ID
+/// (e.g. `01013B02` for White REDMI Buds 8, or `020103004D` for Buds 5 Pro Wi-Fi)
+/// from either raw binary bytes (big-endian or little-endian) or ASCII hex.
+fn extract_xiaomi_device_id(data: &[u8]) -> Option<String> {
+    if data.len() == 4 {
+        // Big-endian: [0x01, 0x01, hi, lo]
+        if data[0] == 0x01 && data[1] == 0x01 && (data[2] != 0x00 || data[3] != 0x00) {
+            return Some(format!(
+                "{:02X}{:02X}{:02X}{:02X}",
+                data[0], data[1], data[2], data[3]
+            ));
+        }
+        // Little-endian: [lo, hi, 0x01, 0x01]
+        if data[2] == 0x01 && data[3] == 0x01 && (data[0] != 0x00 || data[1] != 0x00) {
+            return Some(format!(
+                "{:02X}{:02X}{:02X}{:02X}",
+                data[3], data[2], data[1], data[0]
+            ));
+        }
+    }
+    if data.len() == 5 && data[0] == 0x02 && data[1] == 0x01 {
+        return Some(format!(
+            "{:02X}{:02X}{:02X}{:02X}{:02X}",
+            data[0], data[1], data[2], data[3], data[4]
+        ));
+    }
+    if (data.len() == 8 || data.len() == 10)
+        && data.iter().all(|b| b.is_ascii_hexdigit())
+    {
+        if let Ok(s) = std::str::from_utf8(data) {
+            let up = s.to_ascii_uppercase();
+            if up.starts_with("0101") || up.starts_with("0201") {
+                return Some(up);
+            }
+        }
+    }
+    None
 }
 
 fn getrandom(buf: &mut [u8]) {
