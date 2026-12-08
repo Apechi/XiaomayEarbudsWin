@@ -34,7 +34,7 @@ and device status in a native desktop window.
 - **Tray quick controls** — left-click the tray icon for live battery, ANC,
   and the Windows master volume; closing the main window keeps the app running
 - **Start with Windows** — optional autostart that launches minimized to the tray
-- **Update check** — checks GitHub on launch and on demand, with a download banner when a newer release exists
+- **In-app updates** — checks GitHub on launch and on demand, then downloads, installs, and restarts for signed updates
 - **Lightweight** — a single ~8 MB binary, powered by Tauri 2 + Rust
 
 ## Install
@@ -46,6 +46,9 @@ Grab the latest installer from the
 |---|---|
 | `Xiaomi.Earbuds_x.x.x_x64-setup.exe` | NSIS installer (recommended) |
 | `Xiaomi.Earbuds_x.x.x_x64_en-US.msi` | MSI package |
+
+> **Auto-updates require the NSIS installer.** Install or upgrade with the setup
+> `.exe`; MSI installs won't self-update.
 
 > **Requirements:** Windows 10/11 with Bluetooth, and your buds must have been
 > connected (or at least seen) by Windows at least once. If they don't show up,

@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { check, type Update } from "@tauri-apps/plugin-updater";
 import {
   createIcons,
   Plus,
@@ -69,12 +69,6 @@ interface BudsEvent {
   reason?: string;
 }
 
-interface UpdateInfo {
-  current: string;
-  version: string;
-  url: string;
-}
-
 const $ = <T extends HTMLElement>(id: string): T =>
   document.getElementById(id) as T;
 
@@ -82,10 +76,11 @@ let currentAnc: number | null = null;
 let currentFirmware: string | null = null;
 let currentModel: string | null = null;
 let scanning = false;
-let updateInfo: UpdateInfo | null = null;
+let pendingUpdate: Update | null = null;
 let appVersion = "";
 let updateBannerDismissed = false;
 let updateChecking = false;
+let updateInstalling = false;
 
 function renderIcons() {
   createIcons({
@@ -671,29 +666,64 @@ function setUpdateStatus(text: string) {
   $("update-status").textContent = text;
 }
 
-async function openReleasePage() {
-  if (!updateInfo) return;
+async function installUpdate() {
+  if (!pendingUpdate || updateInstalling) return;
+  const update = pendingUpdate;
+  updateInstalling = true;
+  const button = $("update-download") as HTMLButtonElement;
+  button.disabled = true;
+  button.textContent = "Downloading…";
+  let total = 0;
+  let downloaded = 0;
+
   try {
-    await openUrl(updateInfo.url);
+    await update.downloadAndInstall((event) => {
+      if (event.event === "Started") {
+        total = event.data.contentLength ?? 0;
+        button.textContent = total > 0 ? "Downloading… 0%" : "Downloading…";
+        setUpdateStatus(
+          total > 0 ? "Downloading update… 0%" : "Downloading update…",
+        );
+      } else if (event.event === "Progress") {
+        downloaded += event.data.chunkLength;
+        if (total > 0) {
+          const pct = Math.min(100, Math.round((downloaded / total) * 100));
+          button.textContent = `Downloading… ${pct}%`;
+          setUpdateStatus(`Downloading update… ${pct}%`);
+        }
+      } else {
+        button.textContent = "Installing…";
+        setUpdateStatus("Installing update…");
+      }
+    });
+    // On Windows the installer exits and relaunches the app.
+    setUpdateStatus("Launching installer…");
   } catch (e) {
+    updateInstalling = false;
+    button.disabled = false;
+    button.textContent = "Install";
+    setUpdateStatus("Update failed");
     showError(String(e));
   }
 }
 
 async function checkForUpdate(manual: boolean) {
-  if (updateChecking) return;
+  if (updateChecking || updateInstalling) return;
   updateChecking = true;
   if (manual) {
     updateBannerDismissed = false;
     setUpdateStatus("Checking…");
   }
   try {
-    const info = await invoke<UpdateInfo | null>("check_for_update");
-    updateInfo = info;
-    if (info) {
-      setUpdateStatus(`v${info.version} available`);
+    const update = await check({ timeout: 10_000 });
+    pendingUpdate = update;
+    if (update) {
+      setUpdateStatus(`v${update.version} available`);
+      const button = $("update-download") as HTMLButtonElement;
+      button.disabled = false;
+      button.textContent = "Install";
       if (!updateBannerDismissed) {
-        $("update-banner-version").textContent = `v${info.version}`;
+        $("update-banner-version").textContent = `v${update.version}`;
         $("update-banner").classList.remove("hidden");
       }
     } else {
@@ -701,7 +731,13 @@ async function checkForUpdate(manual: boolean) {
       $("update-banner").classList.add("hidden");
     }
   } catch {
-    if (manual) setUpdateStatus("Could not check for updates");
+    if (manual) {
+      setUpdateStatus(
+        pendingUpdate
+          ? `v${pendingUpdate.version} available`
+          : "Could not check for updates",
+      );
+    }
   } finally {
     updateChecking = false;
   }
@@ -795,10 +831,10 @@ window.addEventListener("DOMContentLoaded", () => {
   });
 
   $("check-update-row").addEventListener("click", () => {
-    if (updateInfo) void openReleasePage();
+    if (pendingUpdate) void installUpdate();
     else void checkForUpdate(true);
   });
-  $("update-download").addEventListener("click", () => void openReleasePage());
+  $("update-download").addEventListener("click", () => void installUpdate());
   $("update-dismiss").addEventListener("click", () => {
     updateBannerDismissed = true;
     $("update-banner").classList.add("hidden");
