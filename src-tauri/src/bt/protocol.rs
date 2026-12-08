@@ -339,27 +339,25 @@ impl Protocol {
                 // GESTURES: groups of (interaction_type, left, right) starting
                 // at index 3. Type bytes: 04=single, 01=double, 02=triple,
                 // 03=long. Order observed on Buds 8 Lite: 01, 02, 03, 04.
-                let mut single = [0u8; 2];
-                let mut double = [0u8; 2];
-                let mut triple = [0u8; 2];
-                let mut long = [0u8; 2];
-                let mut g = [0u8; 8];
+                // 0xFF means "not configured" (the UI shows it as "Not set").
+                // Keep previously known slots when a reply omits a group so a
+                // short/partial payload cannot wipe values the UI already has.
+                let mut g = state.gestures.unwrap_or([0xFF; 8]);
                 let mut i = 3;
                 while i + 2 < payload.len() {
-                    let (l, r) = (payload[i + 1], payload[i + 2]);
-                    match payload[i] {
-                        0x04 => single = [l, r],
-                        0x01 => double = [l, r],
-                        0x02 => triple = [l, r],
-                        0x03 => long = [l, r],
-                        _ => {}
+                    let slot = match payload[i] {
+                        0x04 => Some(0),
+                        0x01 => Some(2),
+                        0x02 => Some(4),
+                        0x03 => Some(6),
+                        _ => None,
+                    };
+                    if let Some(slot) = slot {
+                        g[slot] = payload[i + 1];
+                        g[slot + 1] = payload[i + 2];
                     }
                     i += 3;
                 }
-                g[0..2].copy_from_slice(&single);
-                g[2..4].copy_from_slice(&double);
-                g[4..6].copy_from_slice(&triple);
-                g[6..8].copy_from_slice(&long);
                 state.gestures = Some(g);
             }
             _ => {}
@@ -423,5 +421,43 @@ mod tests {
         assert_eq!(st.firmware.as_deref(), Some("3.0.0.6"));
         assert_eq!(st.battery.left, Some(100));
         assert_eq!(st.battery.right, Some(100));
+    }
+
+    #[test]
+    fn gestures_decode_by_interaction_type() {
+        let mut st = DeviceState::default();
+        // len=15, 00, config=0x02, then (type, left, right) groups.
+        let payload = [
+            0x0F, 0x00, 0x02, // header
+            0x04, 0x01, 0x02, // single
+            0x01, 0x03, 0x04, // double
+            0x02, 0x05, 0x06, // triple
+            0x03, 0x00, 0x08, // long
+        ];
+        Protocol::decode_config(&payload, &mut st);
+        // single L/R, double L/R, triple L/R, long L/R
+        assert_eq!(st.gestures, Some([1, 2, 3, 4, 5, 6, 0, 8]));
+    }
+
+    #[test]
+    fn gestures_missing_slots_are_not_set() {
+        let mut st = DeviceState::default();
+        // Only the double-tap group is present; other slots were never reported.
+        let payload = [0x06, 0x00, 0x02, 0x01, 0x03, 0x04];
+        Protocol::decode_config(&payload, &mut st);
+        assert_eq!(st.gestures, Some([0xFF, 0xFF, 3, 4, 0xFF, 0xFF, 0xFF, 0xFF]));
+    }
+
+    #[test]
+    fn gestures_partial_reply_keeps_known_slots() {
+        let mut st = DeviceState {
+            gestures: Some([1, 2, 3, 4, 5, 6, 0, 8]),
+            ..DeviceState::default()
+        };
+        // A reply that only carries the double-tap group must not wipe the
+        // single/triple/long values already fetched from the device.
+        let payload = [0x06, 0x00, 0x02, 0x01, 0x09, 0x0A];
+        Protocol::decode_config(&payload, &mut st);
+        assert_eq!(st.gestures, Some([1, 2, 9, 10, 5, 6, 0, 8]));
     }
 }

@@ -332,6 +332,10 @@ const G_SINGLE = 4,
   G_TRIPLE = 2,
   G_LONG = 3;
 
+// GET_CONFIG reports slots the model has not configured (or does not expose)
+// as 0xFF. It is not an action, so it is shown as a display-only option.
+const G_NOT_SET = 0xff;
+
 // Action values for the Buds 8 family.
 const TAP_ACTIONS: [number, string][] = [
   [8, "None"],
@@ -355,17 +359,43 @@ function fillGestureSelects() {
       .map(([v, n]) => `<option value="${v}">${n}</option>`)
       .join("");
     sel.addEventListener("change", async () => {
+      const value = Number(sel.value);
+      // Display-only placeholder for an unset/unknown device code.
+      if (!actions.some(([v]) => v === value)) return;
       try {
         await invoke("set_gesture", {
           interaction,
           left: sel.dataset.side === "left",
-          value: Number(sel.value),
+          value,
         });
       } catch (e) {
         showError(String(e));
       }
     });
   });
+}
+
+function setGestureSelect(
+  sel: HTMLSelectElement,
+  interaction: number,
+  value: number,
+) {
+  const actions = interaction === G_LONG ? LONG_ACTIONS : TAP_ACTIONS;
+  // Assigning a value with no matching <option> clears a <select> (it renders
+  // blank). Keep device-reported codes the UI does not offer as a disabled
+  // display-only option so a GET_CONFIG reply cannot blank the control.
+  sel
+    .querySelectorAll<HTMLOptionElement>("option[data-device-only]")
+    .forEach((o) => o.remove());
+  if (!actions.some(([v]) => v === value)) {
+    const opt = document.createElement("option");
+    opt.dataset.deviceOnly = "1";
+    opt.disabled = true;
+    opt.value = String(value);
+    opt.textContent = value === G_NOT_SET ? "Not set" : `Unknown (${value})`;
+    sel.appendChild(opt);
+  }
+  sel.value = String(value);
 }
 
 function renderGestures(g: number[] | null) {
@@ -381,7 +411,9 @@ function renderGestures(g: number[] | null) {
     const interaction = Number(sel.closest<HTMLElement>(".gesture-tile")!.dataset.interaction);
     const pair = map[interaction];
     if (pair) {
-      sel.value = String(
+      setGestureSelect(
+        sel,
+        interaction,
         sel.dataset.side === "left" ? pair[0] : pair[1],
       );
     }

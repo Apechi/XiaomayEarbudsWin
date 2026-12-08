@@ -96,6 +96,11 @@ ACK with `RESPONSE / NOTIFY_CONFIG`, same seq, empty payload.
 Config ids (`devices/redmibuds/prefs/Configuration.java`): ADAPTIVE_ANC, GESTURES, LONG_GESTURES,
 EAR_DETECTION, DOUBLE_CONNECTION, AUTO_ANSWER, ADAPTIVE_SOUND, EQ_PRESET, EQ_CURVE, EFFECT_STRENGTH.
 
+**GESTURES reply** (`config_id 0x02`): after the `{len, 0x00, 0x02}` header, groups of
+`(interaction_type, left, right)` — `04`=single, `01`=double, `02`=triple, `03`=long.
+Slots the model has not configured or does not expose are reported as `0xFF`; the app
+shows those as "Not set" rather than treating `0xFF` as an action.
+
 ## Per-model differences (device-profile abstraction)
 
 All models share transport + framing + auth + base opcodes. Differences are confined to:
