@@ -4,7 +4,7 @@
 
 **A Windows desktop companion for Redmi / Xiaomi Buds — battery, noise control & live sync, straight from the desktop.**
 
-[![Release](https://img.shields.io/badge/release-v0.0.1-2f6ff2)](https://github.com/Apechi/XiaomayEarbudsWin/releases)
+[![Release](https://img.shields.io/badge/release-v0.0.3-2f6ff2)](https://github.com/Apechi/XiaomayEarbudsWin/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078d4)](#)
 [![Built with](https://img.shields.io/badge/built%20with-Tauri%202%20%C2%B7%20Rust-ffc131)](#)
 
