@@ -112,6 +112,7 @@ fn run_session_inner(
     send(&writer, &proto.encode_start_authentication().encode())?;
 
     let mut authenticated = false;
+    let mut answered_peer_challenge = false;
     let mut auth_deadline = 0u32; // ticks of LOOP_TICK; 8s ≈ 32 ticks
     while !authenticated {
         auth_deadline += 1;
@@ -124,7 +125,14 @@ fn run_session_inner(
         match chunk_rx.recv_timeout(LOOP_TICK) {
             Ok(Ok(bytes)) => {
                 for msg in Message::split_piggybacked(&bytes) {
-                    if process_message(msg, &mut proto, &mut state, &writer, event_tx)? {
+                    if process_message(
+                        msg,
+                        &mut proto,
+                        &mut state,
+                        &mut answered_peer_challenge,
+                        &writer,
+                        event_tx,
+                    )? {
                         authenticated = true;
                     }
                 }
@@ -139,8 +147,10 @@ fn run_session_inner(
 
     let _ = event_tx.send(SessionEvent::Authenticated);
 
-    // Ask the buds for their current EQ preset, gestures, and the audio
-    // effect configs this model answers.
+    // Mutual auth is complete: read identity/run info, then ask for the
+    // configs this model answers.
+    let _ = send(&writer, &proto.encode_get_device_info().encode());
+    let _ = send(&writer, &proto.encode_get_device_run_info().encode());
     for id in [0x07u8, 0x02, 0x04, 0x29, 0x03, 0x25, 0x3b, 0x0b] {
         let _ = send(&writer, &proto.encode_get_config(id).encode());
     }
@@ -153,7 +163,14 @@ fn run_session_inner(
         match chunk_rx.recv_timeout(LOOP_TICK) {
             Ok(Ok(bytes)) => {
                 for msg in Message::split_piggybacked(&bytes) {
-                    process_message(msg, &mut proto, &mut state, &writer, event_tx)?;
+                    process_message(
+                        msg,
+                        &mut proto,
+                        &mut state,
+                        &mut answered_peer_challenge,
+                        &writer,
+                        event_tx,
+                    )?;
                 }
             }
             Ok(Err(e)) => return Err(e),
@@ -223,11 +240,20 @@ fn handle_commands(
     true
 }
 
+/// Whether an AUTH_CONFIRM completes authentication. The buds' final message
+/// is an EARBUDS_REQUEST asking us to confirm; a RESPONSE is only its ACK of
+/// our AUTH_CONFIRM and must not complete auth before we answered the buds'
+/// challenge (some firmware ends the handshake with that ACK instead).
+fn auth_confirm_completes(msg_type: MessageType, answered_peer_challenge: bool) -> bool {
+    msg_type != MessageType::Response || answered_peer_challenge
+}
+
 /// Returns true when the message completes authentication.
 fn process_message(
     msg: Message,
     proto: &mut Protocol,
     state: &mut DeviceState,
+    answered_peer_challenge: &mut bool,
     writer: &DataWriter,
     event_tx: &Sender<SessionEvent>,
 ) -> Result<bool> {
@@ -247,19 +273,16 @@ fn process_message(
                         writer,
                         &proto.encode_challenge_response(&challenge, seq).encode(),
                     )?;
+                    *answered_peer_challenge = true;
                 }
             }
         }
         Opcode::AuthConfirm => {
-            if msg.msg_type == MessageType::Response {
-                // First auth step done -> final confirmation + info requests.
-                send(writer, &proto.encode_auth_confirm_response(msg.sequence).encode())?;
-                send(writer, &proto.encode_get_device_info().encode())?;
-                send(writer, &proto.encode_get_device_run_info().encode())?;
-                authenticated = true;
-            } else {
+            if msg.msg_type != MessageType::Response {
+                // Final mutual confirmation requested by the buds.
                 send(writer, &proto.encode_auth_confirm_response(msg.sequence).encode())?;
             }
+            authenticated = auth_confirm_completes(msg.msg_type, *answered_peer_challenge);
         }
         Opcode::GetDeviceInfo => {
             Protocol::decode_device_info(&msg.payload, state);
@@ -294,4 +317,22 @@ fn send(writer: &DataWriter, bytes: &[u8]) -> Result<()> {
     writer.WriteBytes(bytes)?;
     wait_op(writer.StoreAsync()?, DEFAULT_TIMEOUT)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn early_auth_ack_does_not_complete() {
+        // Buds ACK our AUTH_CONFIRM before sending their own challenge.
+        assert!(!auth_confirm_completes(MessageType::Response, false));
+        // Same ACK after we answered the buds' challenge is a valid finish.
+        assert!(auth_confirm_completes(MessageType::Response, true));
+    }
+
+    #[test]
+    fn buds_confirm_request_always_completes() {
+        assert!(auth_confirm_completes(MessageType::EarbudsRequest, false));
+    }
 }

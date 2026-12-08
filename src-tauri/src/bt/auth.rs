@@ -54,8 +54,9 @@ impl SaferPlus {
             *e = if i == 128 { 0 } else { to_byte(exp) };
         }
 
-        let mut log_tab = [128u8; 256];
-        for i in 1..256u32 {
+        let mut log_tab = [0u8; 256];
+        log_tab[0] = 128; // log(0) is undefined; SAFER+ maps it to 128.
+        for i in 0..256u32 {
             let exp = pow_mod(45, i as u128, 257) as usize;
             if exp != 256 {
                 log_tab[exp] = to_byte(i as u128);
@@ -83,7 +84,8 @@ impl SaferPlus {
 
         for key_idx in 1..17usize {
             for b in register.iter_mut() {
-                *b = b.rotate_left(5);
+                // Java: (b >>> 5) | (b << 3) — rotate right by 5, not left.
+                *b = b.rotate_right(5);
             }
             for (i, k) in keys[key_idx].iter_mut().enumerate() {
                 *k = register[(key_idx + i) % 17].wrapping_add(self.bias_matrix[key_idx - 1][i]);
@@ -190,5 +192,41 @@ mod tests {
         let r2 = compute_challenge_response(&challenge);
         assert_eq!(r1, r2);
         assert_ne!(r1, [0u8; 16]);
+    }
+
+    fn hex16(s: &str) -> [u8; 16] {
+        let mut out = [0u8; 16];
+        for (i, b) in out.iter_mut().enumerate() {
+            *b = u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).unwrap();
+        }
+        out
+    }
+
+    // Published Buds 5 Pro challenge/answer pairs (MiBudsClient test vectors).
+    #[test]
+    fn matches_known_vectors() {
+        const VECTORS: [(&str, &str); 5] = [
+            ("9762e8a1836d32cc4b7b8605c553545f", "f7fe2d0211bab715efe4c33ac740574d"),
+            ("9ddc4d55a9f74b1c2df9d11a2762b281", "ac0512878403a24c87d1b6cb974061c9"),
+            ("a979ae189a0c36bf973de72297ed1595", "7b09a3799fa3005472c2673c9c45e82b"),
+            ("57990d37d3dad961ee7e6a092ba4f2ef", "6b21b2bdd693d3147ee9e6f41e46eb87"),
+            ("60c881a805416aeeaa3a1e079d879568", "787748b987ecf34ab33464eaa78f44ba"),
+        ];
+        for (challenge, expected) in VECTORS {
+            assert_eq!(
+                compute_challenge_response(&hex16(challenge)),
+                hex16(expected),
+                "challenge {challenge}"
+            );
+        }
+    }
+
+    #[test]
+    fn tables_invert() {
+        let sp = SaferPlus::new();
+        assert_eq!(sp.log_tab[1], 0);
+        for i in 0..256usize {
+            assert_eq!(sp.log_tab[sp.exp_tab[i] as usize] as usize, i);
+        }
     }
 }
