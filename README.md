@@ -34,6 +34,7 @@ and device status in a native desktop window.
 - **Tray quick controls** — left-click the tray icon for live battery, ANC,
   and the Windows master volume; closing the main window keeps the app running
 - **Start with Windows** — optional autostart that launches minimized to the tray
+- **Update check** — checks GitHub on launch and on demand, with a download banner when a newer release exists
 - **Lightweight** — a single ~8 MB binary, powered by Tauri 2 + Rust
 
 ## Install

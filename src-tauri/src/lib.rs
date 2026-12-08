@@ -2,6 +2,7 @@ mod autostart;
 pub mod bt;
 pub mod config;
 mod manager;
+mod update;
 mod volume;
 
 use manager::{ConnectionManager, ConnState};
@@ -132,6 +133,16 @@ fn set_volume(level: f32) -> Result<(), String> {
 #[tauri::command]
 fn set_muted(muted: bool) -> Result<(), String> {
     volume::set_muted(muted)
+}
+
+#[tauri::command]
+async fn check_for_update() -> Result<Option<update::UpdateInfo>, String> {
+    update::check().await
+}
+
+#[tauri::command]
+fn app_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
 }
 
 fn show_main_window_inner(app: &AppHandle) {
@@ -336,6 +347,8 @@ pub fn run() {
             get_volume,
             set_volume,
             set_muted,
+            check_for_update,
+            app_version,
             show_main_window,
             hide_popup
         ])

@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   createIcons,
   Plus,
@@ -28,6 +29,8 @@ import {
   PhoneCall,
   Waves,
   SlidersHorizontal,
+  RefreshCw,
+  Download,
 } from "lucide";
 
 interface DiscoveredBuds {
@@ -66,6 +69,12 @@ interface BudsEvent {
   reason?: string;
 }
 
+interface UpdateInfo {
+  current: string;
+  version: string;
+  url: string;
+}
+
 const $ = <T extends HTMLElement>(id: string): T =>
   document.getElementById(id) as T;
 
@@ -73,6 +82,10 @@ let currentAnc: number | null = null;
 let currentFirmware: string | null = null;
 let currentModel: string | null = null;
 let scanning = false;
+let updateInfo: UpdateInfo | null = null;
+let appVersion = "";
+let updateBannerDismissed = false;
+let updateChecking = false;
 
 function renderIcons() {
   createIcons({
@@ -103,6 +116,8 @@ function renderIcons() {
       PhoneCall,
       Waves,
       SlidersHorizontal,
+      RefreshCw,
+      Download,
     },
   });
 }
@@ -652,6 +667,56 @@ async function refreshAutostart() {
   }
 }
 
+function setUpdateStatus(text: string) {
+  $("update-status").textContent = text;
+}
+
+async function openReleasePage() {
+  if (!updateInfo) return;
+  try {
+    await openUrl(updateInfo.url);
+  } catch (e) {
+    showError(String(e));
+  }
+}
+
+async function checkForUpdate(manual: boolean) {
+  if (updateChecking) return;
+  updateChecking = true;
+  if (manual) {
+    updateBannerDismissed = false;
+    setUpdateStatus("Checking…");
+  }
+  try {
+    const info = await invoke<UpdateInfo | null>("check_for_update");
+    updateInfo = info;
+    if (info) {
+      setUpdateStatus(`v${info.version} available`);
+      if (!updateBannerDismissed) {
+        $("update-banner-version").textContent = `v${info.version}`;
+        $("update-banner").classList.remove("hidden");
+      }
+    } else {
+      setUpdateStatus(`v${appVersion} · Up to date`);
+      $("update-banner").classList.add("hidden");
+    }
+  } catch {
+    if (manual) setUpdateStatus("Could not check for updates");
+  } finally {
+    updateChecking = false;
+  }
+}
+
+async function initUpdateCheck() {
+  try {
+    appVersion = await invoke<string>("app_version");
+    setUpdateStatus(`v${appVersion}`);
+  } catch {
+    /* older builds may not expose the version command */
+  }
+  void checkForUpdate(false);
+}
+
 window.addEventListener("DOMContentLoaded", () => {
   renderIcons();
 
@@ -729,6 +794,16 @@ window.addEventListener("DOMContentLoaded", () => {
     }
   });
 
+  $("check-update-row").addEventListener("click", () => {
+    if (updateInfo) void openReleasePage();
+    else void checkForUpdate(true);
+  });
+  $("update-download").addEventListener("click", () => void openReleasePage());
+  $("update-dismiss").addEventListener("click", () => {
+    updateBannerDismissed = true;
+    $("update-banner").classList.add("hidden");
+  });
+
   listen<BudsEvent>("buds-event", async (ev) => {
     const e = ev.payload;
     switch (e.event) {
@@ -754,5 +829,6 @@ window.addEventListener("DOMContentLoaded", () => {
 
   void refreshState();
   void refreshAutostart();
+  void initUpdateCheck();
   setInterval(refreshState, 4000);
 });

@@ -23,6 +23,23 @@
         </div>
       </header>
 
+      <div id="update-banner" class="update-banner hidden" aria-live="polite">
+        <span class="update-banner-icon"><i data-lucide="download"></i></span>
+        <div class="update-banner-copy">
+          <strong>Update available</strong>
+          <span id="update-banner-version"></span>
+        </div>
+        <button id="update-download" class="update-download">Download</button>
+        <button
+          id="update-dismiss"
+          class="update-dismiss"
+          title="Dismiss"
+          aria-label="Dismiss update"
+        >
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+
       <!-- ================ Page: Dashboard ===================== -->
       <main id="view-main" class="page hidden">
         <div class="content-grid">
@@ -114,6 +131,12 @@
                   <span class="switch-slider"></span>
                 </label>
               </div>
+              <button class="list-item" id="check-update-row">
+                <span class="list-icon"><i data-lucide="refresh-cw"></i></span>
+                <span class="list-text">Check for updates</span>
+                <span class="list-note" id="update-status"></span>
+                <i data-lucide="chevron-right" class="chev"></i>
+              </button>
               <button class="list-item" id="disconnect-item">
                 <span class="list-icon list-icon-red"><i data-lucide="bluetooth-off"></i></span>
                 <span class="list-text">Disconnect</span>

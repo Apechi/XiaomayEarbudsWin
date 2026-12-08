@@ -178,6 +178,91 @@ body {
   height: 15px;
 }
 
+/* ========================= Update banner ========================= */
+.update-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: -6px 0 16px;
+  padding: 9px 11px;
+  border: 1px solid #dbe7fd;
+  border-radius: 14px;
+  background: var(--accent-soft);
+  animation: fade-up 0.25s ease;
+}
+
+.update-banner-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--accent);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.update-banner-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.update-banner-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.update-banner-copy strong {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.update-banner-copy span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.update-download {
+  border: none;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 6px 14px;
+  cursor: pointer;
+}
+
+.update-download:hover {
+  filter: brightness(1.06);
+}
+
+.update-dismiss {
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.update-dismiss:hover {
+  background: rgba(47, 111, 242, 0.1);
+  color: var(--accent);
+}
+
+.update-dismiss svg {
+  width: 15px;
+  height: 15px;
+}
+
 .icon-btn:disabled {
   opacity: 0.4;
   cursor: default;
