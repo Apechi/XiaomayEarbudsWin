@@ -31,7 +31,9 @@ and device status in a native desktop window.
 - **Multi-model support** — device profiles for the Redmi Buds family, with a generic
   fallback so unknown future models still work for battery + ANC
 - **Auto-reconnect** — remembers your buds and reconnects on app start
-- **Tray-friendly** — close to tray, keep managing your buds in the background
+- **Tray quick controls** — left-click the tray icon for live battery, ANC,
+  and the Windows master volume; closing the main window keeps the app running
+- **Start with Windows** — optional autostart that launches minimized to the tray
 - **Lightweight** — a single ~8 MB binary, powered by Tauri 2 + Rust
 
 ## Install

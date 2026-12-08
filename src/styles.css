@@ -486,6 +486,14 @@ body {
   background: #f4f6f8;
 }
 
+.setting-row {
+  cursor: default;
+}
+
+.setting-row:hover {
+  background: none;
+}
+
 .list-item:disabled {
   cursor: default;
 }

@@ -11,6 +11,7 @@ import {
   Headphones,
   Zap,
   Hand,
+  Power,
   AudioLines,
   BluetoothOff,
   BluetoothSearching,
@@ -85,6 +86,7 @@ function renderIcons() {
       Headphones,
       Zap,
       Hand,
+      Power,
       AudioLines,
       BluetoothOff,
       BluetoothSearching,
@@ -641,6 +643,15 @@ async function refreshState() {
   }
 }
 
+async function refreshAutostart() {
+  try {
+    const enabled = await invoke<boolean>("get_autostart");
+    ($("autostart-toggle") as HTMLInputElement).checked = enabled;
+  } catch {
+    /* registry read failed; leave the toggle unchanged */
+  }
+}
+
 window.addEventListener("DOMContentLoaded", () => {
   renderIcons();
 
@@ -707,6 +718,17 @@ window.addEventListener("DOMContentLoaded", () => {
     }
   });
 
+  $("autostart-toggle").addEventListener("change", async (event) => {
+    const input = event.currentTarget as HTMLInputElement;
+    try {
+      await invoke("set_autostart", { enabled: input.checked });
+      showError(null);
+    } catch (e) {
+      input.checked = !input.checked;
+      showError(String(e));
+    }
+  });
+
   listen<BudsEvent>("buds-event", async (ev) => {
     const e = ev.payload;
     switch (e.event) {
@@ -731,5 +753,6 @@ window.addEventListener("DOMContentLoaded", () => {
   });
 
   void refreshState();
+  void refreshAutostart();
   setInterval(refreshState, 4000);
 });

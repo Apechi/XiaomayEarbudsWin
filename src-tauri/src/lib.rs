@@ -1,13 +1,21 @@
+mod autostart;
 pub mod bt;
 pub mod config;
 mod manager;
+mod volume;
 
 use manager::{ConnectionManager, ConnState};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use tauri::{
-    AppHandle, Emitter, Manager, State,
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State,
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
+
+/// Tray-click toggling vs. focus-loss auto-hide race: remember when the
+/// popup hid itself so the same click does not immediately reopen it.
+static LAST_POPUP_HIDE: Mutex<Option<Instant>> = Mutex::new(None);
 
 use bt::protocol::AncMode;
 
@@ -101,6 +109,100 @@ fn connection_state(state: State<AppState>) -> ConnState {
     state.manager.state()
 }
 
+#[tauri::command]
+fn get_autostart() -> bool {
+    autostart::is_enabled()
+}
+
+#[tauri::command]
+fn set_autostart(enabled: bool) -> Result<(), String> {
+    autostart::set_enabled(enabled)
+}
+
+#[tauri::command]
+fn get_volume() -> Result<volume::VolumeState, String> {
+    volume::get()
+}
+
+#[tauri::command]
+fn set_volume(level: f32) -> Result<(), String> {
+    volume::set_level(level)
+}
+
+#[tauri::command]
+fn set_muted(muted: bool) -> Result<(), String> {
+    volume::set_muted(muted)
+}
+
+fn show_main_window_inner(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+    if let Some(popup) = app.get_webview_window("popup") {
+        let _ = popup.hide();
+    }
+}
+
+#[tauri::command]
+fn show_main_window(app: AppHandle) {
+    show_main_window_inner(&app);
+}
+
+#[tauri::command]
+fn hide_popup(app: AppHandle) {
+    if let Some(popup) = app.get_webview_window("popup") {
+        let _ = popup.hide();
+    }
+}
+
+/// Show/hide the quick-controls flyout anchored near the tray icon.
+fn toggle_popup(app: &AppHandle, cursor: PhysicalPosition<f64>) {
+    let Some(popup) = app.get_webview_window("popup") else {
+        return;
+    };
+
+    let recently_hidden = LAST_POPUP_HIDE
+        .lock()
+        .ok()
+        .and_then(|value| *value)
+        .is_some_and(|at| at.elapsed() < Duration::from_millis(300));
+
+    if popup.is_visible().unwrap_or(false) || recently_hidden {
+        let _ = popup.hide();
+        return;
+    }
+
+    let size = popup.outer_size().unwrap_or(PhysicalSize::new(340, 400));
+    let mut x = cursor.x - size.width as f64 / 2.0;
+    let mut y = cursor.y - size.height as f64 - 12.0;
+
+    let monitor = popup
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| popup.primary_monitor().ok().flatten());
+
+    if let Some(monitor) = monitor {
+        let area = monitor.work_area();
+        let left = area.position.x as f64;
+        let top = area.position.y as f64;
+        let right = left + area.size.width as f64;
+        let bottom = top + area.size.height as f64;
+        if y < top {
+            // Taskbar at the top: open below the icon instead.
+            y = cursor.y + 12.0;
+        }
+        x = x.clamp(left, (right - size.width as f64).max(left));
+        y = y.clamp(top, (bottom - size.height as f64).max(top));
+    }
+
+    let _ = popup.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32));
+    let _ = popup.show();
+    let _ = popup.set_focus();
+}
+
 /// Keep the tray tooltip showing live battery: "L 69% | R 20% | Case 50%".
 fn update_tray_battery(app: &AppHandle, event: &bt::session::SessionEvent) {
     use bt::session::SessionEvent;
@@ -161,12 +263,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
-            "show" => {
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.show();
-                    let _ = window.set_focus();
-                }
-            }
+            "show" => show_main_window_inner(app),
             "quit" => app.exit(0),
             _ => {}
         })
@@ -174,14 +271,11 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             if let TrayIconEvent::Click {
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,
+                position,
                 ..
             } = event
             {
-                let app = tray.app_handle();
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.show();
-                    let _ = window.set_focus();
-                }
+                toggle_popup(tray.app_handle(), position);
             }
         })
         .build(app)?;
@@ -197,17 +291,34 @@ pub fn run() {
         })
         .setup(|app| {
             setup_tray(app.handle())?;
+
+            // The window starts hidden so an autostart launch can go straight
+            // to the tray without flashing the main window.
+            if !std::env::args().any(|arg| arg == "--minimized") {
+                if let Some(main) = app.get_webview_window("main") {
+                    main.show()?;
+                }
+            }
+
             // Auto-reconnect to the last buds, in the background.
             let handle = app.handle().clone();
             std::thread::spawn(move || auto_reconnect(handle));
             Ok(())
         })
-        .on_window_event(|window, event| {
-            // Close-to-tray: closing the window keeps the app running.
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|window, event| match event {
+            // Close-to-tray: closing a window keeps the app running.
+            tauri::WindowEvent::CloseRequested { api, .. } => {
                 let _ = window.hide();
                 api.prevent_close();
             }
+            // The quick-controls flyout closes when it loses focus.
+            tauri::WindowEvent::Focused(false) if window.label() == "popup" => {
+                let _ = window.hide();
+                if let Ok(mut last) = LAST_POPUP_HIDE.lock() {
+                    *last = Some(Instant::now());
+                }
+            }
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             scan_buds,
@@ -219,7 +330,14 @@ pub fn run() {
             set_gesture,
             set_bool_config,
             set_strength,
-            connection_state
+            connection_state,
+            get_autostart,
+            set_autostart,
+            get_volume,
+            set_volume,
+            set_muted,
+            show_main_window,
+            hide_popup
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

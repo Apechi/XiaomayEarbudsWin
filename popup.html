@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="stylesheet" href="/src/popup.css" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Xiaomi Earbuds Quick Controls</title>
+    <script type="module" src="/src/popup.ts" defer></script>
+  </head>
+
+  <body>
+    <main class="popup">
+      <header class="popup-head">
+        <span class="status-dot" id="status-dot"></span>
+        <div class="popup-titles">
+          <div class="popup-title" id="popup-device">Xiaomi Earbuds</div>
+          <div class="popup-sub" id="popup-status">Not connected</div>
+        </div>
+        <button id="popup-close" class="popup-close" title="Close">
+          <i data-lucide="x"></i>
+        </button>
+      </header>
+
+      <section class="popup-batteries" aria-label="Battery">
+        <div class="batt-tile" data-batt="left">
+          <div class="batt-label">Left</div>
+          <div class="batt-value" id="popup-batt-left">–</div>
+          <div class="batt-bar"><span></span></div>
+        </div>
+        <div class="batt-tile" data-batt="right">
+          <div class="batt-label">Right</div>
+          <div class="batt-value" id="popup-batt-right">–</div>
+          <div class="batt-bar"><span></span></div>
+        </div>
+        <div class="batt-tile" data-batt="case">
+          <div class="batt-label">Case</div>
+          <div class="batt-value" id="popup-batt-case">–</div>
+          <div class="batt-bar"><span></span></div>
+        </div>
+      </section>
+
+      <section class="popup-card">
+        <div class="popup-section-title">Noise control</div>
+        <div class="anc-row popup-anc">
+          <button class="anc-btn" data-mode="0" title="Off">
+            <span class="anc-circle"><i data-lucide="ear-off"></i></span>
+            <span class="anc-label">Off</span>
+          </button>
+          <button class="anc-btn" data-mode="1" title="Noise cancellation">
+            <span class="anc-circle"><i data-lucide="headphones"></i></span>
+            <span class="anc-label">ANC</span>
+          </button>
+          <button class="anc-btn" data-mode="2" title="Transparency">
+            <span class="anc-circle"><i data-lucide="ear"></i></span>
+            <span class="anc-label">Transparency</span>
+          </button>
+        </div>
+      </section>
+
+      <section class="popup-card">
+        <div class="popup-section-title">Windows volume</div>
+        <div class="volume-row">
+          <button id="mute-btn" class="volume-btn" title="Mute">
+            <i data-lucide="volume-2"></i>
+          </button>
+          <input type="range" id="volume-slider" min="0" max="100" step="1" value="0" aria-label="Windows volume" />
+          <span class="volume-pct" id="volume-pct">0%</span>
+        </div>
+      </section>
+
+      <div class="popup-foot">
+        <div class="popup-auto">
+          <span>Start with Windows</span>
+          <label class="switch">
+            <input type="checkbox" id="autostart-toggle" />
+            <span class="switch-slider"></span>
+          </label>
+        </div>
+        <button id="open-app" class="popup-open-btn" title="Open Xiaomi Earbuds">
+          <i data-lucide="external-link"></i>
+          Open app
+        </button>
+      </div>
+
+      <p class="popup-error hidden" id="popup-error"></p>
+    </main>
+  </body>
+</html>
