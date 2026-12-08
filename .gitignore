@@ -16,6 +16,9 @@ dist-ssr
 src-tauri/target/
 src-tauri/gen/
 
+# GitHub triage loop (state, logs, worktrees)
+.github-triage/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
