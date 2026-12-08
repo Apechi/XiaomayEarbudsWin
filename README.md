@@ -84,6 +84,7 @@ outstanding community reverse-engineering done by
 | Device | Status |
 |---|---|
 | Redmi Buds 8 Lite | Fully tested |
+| Redmi Buds 8 Pro | Profile added (same protocol family; awaiting device test) |
 | Redmi Buds 8 Active | Same protocol family |
 | Redmi Buds 6 / 6 Active / 6 Play | Profiled |
 | Redmi Buds 5 Pro / 4 Active / 3 Pro | Profiled |

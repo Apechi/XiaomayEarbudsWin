@@ -2,7 +2,7 @@
 
 Source: Gadgetbridge (codeberg.org/Freeyourgadget/Gadgetbridge), `service/devices/redmibuds/`
 Cross-checked with: MiBudsClient (Redmi Buds 6 Play, Python desktop client — same RFCOMM transport).
-Applies to: Redmi Buds 3 Pro, 4 Active, 5 Pro, 6, 6 Active, 6 Play, 8 Active, 8 Lite(?).
+Applies to: Redmi Buds 3 Pro, 4 Active, 5 Pro, 6, 6 Active, 6 Play, 8 Pro(?), 8 Active, 8 Lite(?).
 
 ## ⚠️ Transport is Bluetooth Classic RFCOMM, NOT BLE
 
@@ -117,5 +117,6 @@ All models share transport + framing + auth + base opcodes. Differences are conf
 ## Open items
 
 - [ ] Buds 8 Lite: confirm exact advertised name + protocol match (likely same family; test on device)
+- [ ] Buds 8 Pro: confirm advertised name, auth/config-id support, and whether ear detection/EQ/dual connection behave as on the 8 series
 - [ ] ANC mode byte mapping (0/1/2 order) confirm on device
 - [ ] Whether 8 Lite supports ear-detection / EQ (Lite models are usually stripped)

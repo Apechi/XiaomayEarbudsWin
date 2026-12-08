@@ -22,6 +22,19 @@ pub struct DeviceProfile {
 
 pub const PROFILES: &[DeviceProfile] = &[
     DeviceProfile {
+        model: "Redmi Buds 8 Pro",
+        name_pattern: "REDMI Buds 8 Pro",
+        // Flagship of the 8 series; feature set taken from the product spec and
+        // to be confirmed on device.
+        features: Features {
+            anc: true,
+            transparency: true,
+            ear_detection: true,
+            equalizer: true,
+            dual_connection: true,
+        },
+    },
+    DeviceProfile {
         model: "Redmi Buds 8 Active",
         name_pattern: "REDMI Buds 8 Active",
         features: Features {
@@ -139,5 +152,41 @@ pub fn generic_profile() -> DeviceProfile {
             equalizer: false,
             dual_connection: false,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matches_redmi_buds_8_pro() {
+        for name in ["REDMI Buds 8 Pro", "Redmi Buds 8 Pro", "redmi buds 8 pro"] {
+            let profile = match_profile(name).unwrap_or_else(|| panic!("no profile for {name}"));
+            assert_eq!(profile.model, "Redmi Buds 8 Pro");
+        }
+    }
+
+    #[test]
+    fn longer_model_names_win() {
+        assert_eq!(
+            match_profile("REDMI Buds 8 Active").unwrap().model,
+            "Redmi Buds 8 Active"
+        );
+        assert_eq!(
+            match_profile("REDMI Buds 8 Lite").unwrap().model,
+            "Redmi Buds 8 Lite"
+        );
+        assert_eq!(
+            match_profile("REDMI Buds 6 Active").unwrap().model,
+            "Redmi Buds 6 Active"
+        );
+        assert_eq!(match_profile("REDMI Buds 6").unwrap().model, "Redmi Buds 6");
+    }
+
+    #[test]
+    fn unknown_names_have_no_profile() {
+        assert!(match_profile("WH-1000XM4").is_none());
+        assert!(match_profile("REDMI Buds 9").is_none());
     }
 }
