@@ -13,7 +13,10 @@
       <!-- ======================= Header ======================= -->
       <header class="header">
         <div class="header-titles">
-          <h1 id="device-name">Xiaomi Earbuds</h1>
+          <div class="title-line">
+            <h1 id="device-name">Xiaomi Earbuds</h1>
+            <span id="header-version" class="version-pill">v0.4.0</span>
+          </div>
           <span id="subtitle-text" class="subtitle"></span>
         </div>
         <div class="header-actions">
@@ -31,15 +34,15 @@
 
       <!-- ================ Page: Dashboard ===================== -->
       <main id="view-main" class="page hidden">
-        <div class="content-grid">
-          <!-- Left: device hero -->
+        <div class="dashboard-top">
+          <!-- Left: device hero (stretches to match right controls) -->
           <section class="card hero-card">
             <div class="hero-art"></div>
             <div id="hero-status" class="hero-status" data-i18n="connected">Connected</div>
           </section>
 
-          <!-- Right: controls -->
-          <div class="stack">
+          <!-- Right: live battery, ANC & volume -->
+          <div class="controls-stack">
             <!-- Battery row: L / R / Case -->
             <section class="card battery-pill">
               <div class="battery-slot">
@@ -102,39 +105,40 @@
                 <span class="vol-pct" id="main-vol-val">50%</span>
               </div>
             </section>
-
-            <!-- Settings list -->
-            <section class="card list-card">
-              <button class="list-item nav-eq">
-                <span class="list-icon"><i data-lucide="audio-lines"></i></span>
-                <span class="list-text" data-i18n="equalizer">Equalizer</span>
-                <span class="list-note" id="eq-note"></span>
-                <i data-lucide="chevron-right" class="chev"></i>
-              </button>
-              <button class="list-item nav-effects">
-                <span class="list-icon"><i data-lucide="sparkles"></i></span>
-                <span class="list-text" data-i18n="audio_effects">Audio effects</span>
-                <i data-lucide="chevron-right" class="chev"></i>
-              </button>
-              <button class="list-item nav-global-fx">
-                <span class="list-icon"><i data-lucide="disc-3"></i></span>
-                <span class="list-text" data-i18n="global_reverb">Global reverb</span>
-                <span class="list-note" id="global-fx-note"></span>
-                <i data-lucide="chevron-right" class="chev"></i>
-              </button>
-              <button class="list-item nav-gestures">
-                <span class="list-icon"><i data-lucide="hand"></i></span>
-                <span class="list-text" data-i18n="gestures">Gestures</span>
-                <i data-lucide="chevron-right" class="chev"></i>
-              </button>
-              <button class="list-item" id="disconnect-item">
-                <span class="list-icon list-icon-red"><i data-lucide="bluetooth-off"></i></span>
-                <span class="list-text" data-i18n="disconnect">Disconnect</span>
-                <i data-lucide="chevron-right" class="chev"></i>
-              </button>
-            </section>
           </div>
         </div>
+
+        <!-- Bottom: 2x2 Feature Grid spanning full width -->
+        <div class="feature-grid">
+          <button class="card feature-tile nav-eq">
+            <span class="list-icon"><i data-lucide="audio-lines"></i></span>
+            <span class="list-text" data-i18n="equalizer">Equalizer</span>
+            <span class="list-note" id="eq-note"></span>
+            <i data-lucide="chevron-right" class="chev"></i>
+          </button>
+          <button class="card feature-tile nav-effects">
+            <span class="list-icon"><i data-lucide="sparkles"></i></span>
+            <span class="list-text" data-i18n="audio_effects">Audio effects</span>
+            <i data-lucide="chevron-right" class="chev"></i>
+          </button>
+          <button class="card feature-tile nav-global-fx">
+            <span class="list-icon"><i data-lucide="disc-3"></i></span>
+            <span class="list-text" data-i18n="global_reverb">Global reverb</span>
+            <span class="list-note" id="global-fx-note"></span>
+            <i data-lucide="chevron-right" class="chev"></i>
+          </button>
+          <button class="card feature-tile nav-gestures">
+            <span class="list-icon"><i data-lucide="hand"></i></span>
+            <span class="list-text" data-i18n="gestures">Gestures</span>
+            <i data-lucide="chevron-right" class="chev"></i>
+          </button>
+        </div>
+
+        <button class="card disconnect-bar" id="disconnect-item">
+          <span class="list-icon list-icon-red"><i data-lucide="bluetooth-off"></i></span>
+          <span class="list-text" data-i18n="disconnect">Disconnect</span>
+          <i data-lucide="chevron-right" class="chev"></i>
+        </button>
       </main>
 
       <!-- ================ Page: Equalizer ===================== -->
@@ -455,6 +459,7 @@
             <i data-lucide="arrow-left"></i>
           </button>
           <h2 data-i18n="settings">Settings</h2>
+          <span id="settings-version" class="version-pill">v0.4.0</span>
         </div>
 
         <div class="effects-grid settings-grid">

@@ -917,6 +917,16 @@ window.addEventListener("DOMContentLoaded", () => {
     renderApoUi();
   });
 
+  listen<string>("navigate-page", (ev) => {
+    if (ev.payload === "global-fx") {
+      showPage("global-fx");
+      void loadAppSettingsAndApo();
+    } else if (ev.payload === "settings") {
+      showPage("settings");
+      void loadAppSettingsAndApo();
+    }
+  });
+
   window.addEventListener("focus", () => {
     void refreshState();
     void refreshMainVolume();
@@ -959,6 +969,7 @@ interface ApoStatus {
 }
 
 interface AppSettingsPayload {
+  app_version?: string;
   language: string;
   auto_start: boolean;
   start_minimized: boolean;
@@ -1366,6 +1377,13 @@ async function loadAppSettingsAndApo() {
       invoke<ApoStatus>("get_apo_status"),
     ]);
     const lang = normalizeLang(settings.language);
+    if (settings.app_version) {
+      const verText = `v${settings.app_version}`;
+      const hv = document.getElementById("header-version");
+      const sv = document.getElementById("settings-version");
+      if (hv) hv.textContent = verText;
+      if (sv) sv.textContent = verText;
+    }
     renderLangToggle(lang);
     ($("set-autostart") as HTMLInputElement).checked = settings.auto_start;
     ($("set-start-minimized") as HTMLInputElement).checked =

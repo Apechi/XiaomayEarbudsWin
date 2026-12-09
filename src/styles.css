@@ -133,6 +133,24 @@ body {
   letter-spacing: -0.02em;
 }
 
+.title-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.version-pill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  background: rgba(15, 23, 42, 0.055);
+  border-radius: 999px;
+  padding: 2px 8px;
+  letter-spacing: 0.01em;
+}
+
 .subtitle {
   display: block;
   color: var(--muted);
@@ -184,21 +202,34 @@ body {
 }
 
 /* ========================= Desktop grid ========================== */
-.content-grid {
+.dashboard-top {
   display: grid;
-  grid-template-columns: 300px 1fr;
+  grid-template-columns: 310px 1fr;
   gap: 14px;
-  align-items: start;
+  align-items: stretch;
+  margin-bottom: 14px;
 }
 
-.stack {
+.controls-stack {
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.controls-stack > .card {
+  margin-bottom: 0;
 }
 
 /* ============================== Hero ============================= */
 .hero-card {
   text-align: center;
-  padding: 24px 16px 20px;
+  padding: 20px 16px 18px;
+  margin-bottom: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
   animation: fade-up 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
@@ -206,7 +237,8 @@ body {
   display: flex;
   justify-content: center;
   align-items: center;
-  min-height: 236px;
+  min-height: 210px;
+  width: 100%;
 }
 
 .buds-placeholder {
@@ -221,11 +253,53 @@ body {
 }
 
 .buds-art {
-  width: 230px;
+  width: 248px;
+  max-width: 100%;
   height: auto;
-  filter: drop-shadow(0 18px 26px rgba(0, 0, 0, 0.22));
+  filter: drop-shadow(0 16px 24px rgba(0, 0, 0, 0.18));
   -webkit-user-drag: none;
   animation: float 5s ease-in-out infinite;
+}
+
+/* ====================== 2x2 Feature Grid ========================= */
+.feature-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.feature-tile,
+.disconnect-bar {
+  width: 100%;
+  border: none;
+  font-family: inherit;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 16px;
+  margin-bottom: 0;
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    transform 0.12s,
+    box-shadow 0.15s;
+}
+
+.feature-tile:hover,
+.disconnect-bar:hover {
+  background: #fafbfc;
+  box-shadow: 0 3px 10px rgba(16, 24, 40, 0.06);
+}
+
+.feature-tile:active,
+.disconnect-bar:active {
+  transform: scale(0.99);
+}
+
+.disconnect-bar {
+  padding: 11px 16px;
 }
 
 .buds-3d-canvas {
@@ -248,15 +322,15 @@ body {
 }
 
 /* Stagger the right-hand stack when the connected view appears. */
-.stack > *:nth-child(1) {
+.controls-stack > *:nth-child(1) {
   animation: fade-up 0.45s cubic-bezier(0.22, 1, 0.36, 1) 0.08s both;
 }
 
-.stack > *:nth-child(2) {
+.controls-stack > *:nth-child(2) {
   animation: fade-up 0.45s cubic-bezier(0.22, 1, 0.36, 1) 0.16s both;
 }
 
-.stack > *:nth-child(3) {
+.controls-stack > *:nth-child(3) {
   animation: fade-up 0.45s cubic-bezier(0.22, 1, 0.36, 1) 0.24s both;
 }
 

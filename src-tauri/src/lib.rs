@@ -14,7 +14,7 @@ use std::sync::Mutex;
 use manager::{ConnState, ConnectionManager};
 use serde::{Deserialize, Serialize};
 use tauri::{
-    menu::{Menu, MenuItem, PredefinedMenuItem},
+    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, Size, State,
     WebviewUrl, WebviewWindow, WebviewWindowBuilder,
@@ -32,10 +32,12 @@ pub struct AppState {
     pub popup_shown_for_session: AtomicBool,
     pub popup_pinned: AtomicBool,
     pub popup_seq: AtomicU64,
+    pub last_tray_menu_key: Mutex<(String, bool, Option<u8>)>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AppSettingsPayload {
+    pub app_version: String,
     pub language: String,
     pub auto_start: bool,
     pub start_minimized: bool,
@@ -264,6 +266,7 @@ fn connect_internal(app: &AppHandle, address: u64, name: String) -> Result<bool,
                 }
             }
             update_tray_battery(&event_app, &event);
+            refresh_tray_menu(&event_app);
             let _ = event_app.emit("buds-event", event);
         })
 }
@@ -377,6 +380,10 @@ fn connect_buds(
 
     let xiaomi = is_xiaomi.unwrap_or_else(|| bt::discovery::is_xiaomi_name(&name));
     if !xiaomi {
+        // Actively trigger Windows A2DP/HFP audio reconnection immediately.
+        if let Err(e) = bt::discovery::reconnect_bluetooth_audio(address) {
+            logger::log("audio", format!("reconnect_bluetooth_audio note: {e}"));
+        }
         // Generic Bluetooth audio device: audio profile activated, update APO scope if auto.
         if let Ok(mut dev) = state.connected_device_name.lock() {
             *dev = Some(name.clone());
@@ -389,6 +396,14 @@ fn connect_buds(
         logger::log("connect", format!("Generic audio device connected: {name}"));
         return Ok(());
     }
+
+    // Actively trigger Windows A2DP/HFP audio reconnection in parallel with RFCOMM
+    // so Windows activates the audio output immediately instead of waiting 3-5s.
+    std::thread::spawn(move || {
+        if let Err(e) = bt::discovery::reconnect_bluetooth_audio(address) {
+            logger::log("audio", format!("reconnect_bluetooth_audio note: {e}"));
+        }
+    });
 
     match connect_internal(&app, address, name) {
         Ok(true) => Ok(()),
@@ -455,7 +470,7 @@ fn export_diagnostics(state: State<AppState>) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn disconnect_buds(state: State<AppState>) -> Result<(), String> {
+async fn disconnect_buds(state: State<'_, AppState>) -> Result<(), String> {
     let active_addr = state
         .connected_device_addr
         .lock()
@@ -480,7 +495,21 @@ fn disconnect_buds(state: State<AppState>) -> Result<(), String> {
             format!("Manual disconnect requested for {:012X}; suppressing auto-reconnect", addr),
         );
     }
-    state.manager.disconnect()
+    let res = state.manager.disconnect();
+    if let Some(addr) = active_addr {
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            // Brief grace period so the RFCOMM StreamSocket closes cleanly first.
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            if let Err(e) = bt::discovery::disconnect_bluetooth_device(addr) {
+                logger::log(
+                    "disconnect",
+                    format!("Windows Bluetooth disconnect note for {addr:012X}: {e}"),
+                );
+            }
+        })
+        .await;
+    }
+    res
 }
 
 #[tauri::command]
@@ -570,6 +599,7 @@ fn toggle_reverb(app: AppHandle, state: State<AppState>) -> Result<config::ApoCo
 fn get_app_settings(state: State<AppState>) -> AppSettingsPayload {
     let cfg = state.config.lock().unwrap().clone();
     AppSettingsPayload {
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
         language: cfg.language,
         auto_start: autostart::is_autostart_enabled(),
         start_minimized: cfg.start_minimized,
@@ -595,6 +625,7 @@ fn update_app_settings(
         cfg.show_popup = input.show_popup;
         config::save_config(&cfg);
         AppSettingsPayload {
+            app_version: env!("CARGO_PKG_VERSION").to_string(),
             language: cfg.language.clone(),
             auto_start: autostart::is_autostart_enabled(),
             start_minimized: cfg.start_minimized,
@@ -603,10 +634,8 @@ fn update_app_settings(
             apo: cfg.apo.clone(),
         }
     };
+    refresh_tray_menu(&app);
     if let Some(tray) = app.tray_by_id("main-tray") {
-        if let Ok(menu) = build_tray_menu(&app, &lang) {
-            let _ = tray.set_menu(Some(menu));
-        }
         let conn = state.manager.state();
         if conn.authenticated {
             update_tray_battery(
@@ -833,85 +862,137 @@ fn start_auto_connect_watcher(app: AppHandle) {
     }
 }
 
-fn build_tray_menu(app: &AppHandle, lang: &str) -> tauri::Result<Menu<tauri::Wry>> {
+fn build_tray_menu(
+    app: &AppHandle,
+    lang: &str,
+    connected: bool,
+    anc_mode: Option<u8>,
+) -> tauri::Result<Menu<tauri::Wry>> {
     let zh = lang == "zh";
     let show = MenuItem::with_id(app, "show", if zh { "打开主界面" } else { "Open" }, true, None::<&str>)?;
-    let sep1 = PredefinedMenuItem::separator(app)?;
-    let anc_on = MenuItem::with_id(app, "anc-1", if zh { "降噪模式" } else { "Noise Cancellation" }, true, None::<&str>)?;
-    let anc_trans = MenuItem::with_id(app, "anc-2", if zh { "通透模式" } else { "Transparency" }, true, None::<&str>)?;
-    let anc_off = MenuItem::with_id(app, "anc-0", if zh { "关闭降噪" } else { "ANC Off" }, true, None::<&str>)?;
-    let sep2 = PredefinedMenuItem::separator(app)?;
-    let toggle_fx = MenuItem::with_id(app, "toggle-fx", if zh { "全局混响" } else { "Global Reverb" }, true, None::<&str>)?;
-    let sep3 = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "quit", if zh { "退出" } else { "Quit" }, true, None::<&str>)?;
+
+    if !connected {
+        let sep = PredefinedMenuItem::separator(app)?;
+        return Menu::with_items(app, &[&show, &sep, &quit]);
+    }
+
+    let sep1 = PredefinedMenuItem::separator(app)?;
+    let anc_on = CheckMenuItem::with_id(
+        app,
+        "anc-1",
+        if zh { "降噪模式" } else { "Noise Cancellation" },
+        true,
+        anc_mode == Some(1),
+        None::<&str>,
+    )?;
+    let anc_trans = CheckMenuItem::with_id(
+        app,
+        "anc-2",
+        if zh { "通透模式" } else { "Transparency" },
+        true,
+        anc_mode == Some(2),
+        None::<&str>,
+    )?;
+    let anc_off = CheckMenuItem::with_id(
+        app,
+        "anc-0",
+        if zh { "关闭降噪" } else { "ANC Off" },
+        true,
+        anc_mode == Some(0),
+        None::<&str>,
+    )?;
+    let sep2 = PredefinedMenuItem::separator(app)?;
+    let open_fx = MenuItem::with_id(
+        app,
+        "open-fx",
+        if zh { "全局混响" } else { "Global Reverb" },
+        true,
+        None::<&str>,
+    )?;
+    let sep3 = PredefinedMenuItem::separator(app)?;
 
     Menu::with_items(
         app,
         &[
-            &show, &sep1, &anc_on, &anc_trans, &anc_off, &sep2, &toggle_fx, &sep3, &quit,
+            &show, &sep1, &anc_on, &anc_trans, &anc_off, &sep2, &open_fx, &sep3, &quit,
         ],
     )
 }
 
+fn refresh_tray_menu(app: &AppHandle) {
+    let st = app.state::<AppState>();
+    let lang = st
+        .config
+        .lock()
+        .map(|c| c.language.clone())
+        .unwrap_or_else(|_| "en".to_string());
+    let conn = st.manager.state();
+    let key = (lang.clone(), conn.authenticated, conn.state.anc_mode);
+    if let Ok(mut prev) = st.last_tray_menu_key.lock() {
+        if *prev == key {
+            return;
+        }
+        *prev = key;
+    }
+    if let Some(tray) = app.tray_by_id("main-tray") {
+        if let Ok(menu) = build_tray_menu(app, &lang, conn.authenticated, conn.state.anc_mode) {
+            let _ = tray.set_menu(Some(menu));
+        }
+    }
+}
+
+fn handle_tray_menu_event(app: &AppHandle, id: &str) {
+    let set_anc_if_changed = |mode: AncMode| {
+        let manager = &app.state::<AppState>().manager;
+        if manager.state().state.anc_mode == Some(mode as u8) {
+            return;
+        }
+        let _ = manager.set_anc(mode);
+    };
+    match id {
+        "show" => {
+            show_main_window_internal(app);
+        }
+        "anc-0" => set_anc_if_changed(AncMode::Off),
+        "anc-1" => set_anc_if_changed(AncMode::NoiseCancelling),
+        "anc-2" => set_anc_if_changed(AncMode::Transparency),
+        "open-fx" => {
+            show_main_window_internal(app);
+            let _ = app.emit("navigate-page", "global-fx");
+        }
+        "quit" => app.exit(0),
+        _ => {}
+    }
+}
+
 fn setup_tray(app: &AppHandle, lang: &str) -> tauri::Result<()> {
-    let menu = build_tray_menu(app, lang)?;
+    let menu = build_tray_menu(app, lang, false, None)?;
 
     TrayIconBuilder::with_id("main-tray")
         .icon(app.default_window_icon().unwrap().clone())
-        .tooltip("Xiaomi Earbuds")
+        .tooltip(if lang == "zh" { "小米耳机" } else { "Xiaomi Earbuds" })
         .menu(&menu)
         .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| match event.id.as_ref() {
-            "show" => {
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.show();
-                    let _ = window.unminimize();
-                    let _ = window.set_focus();
-                }
-            }
-            "anc-0" => {
-                let _ = app.state::<AppState>().manager.set_anc(AncMode::Off);
-            }
-            "anc-1" => {
-                let _ = app
-                    .state::<AppState>()
-                    .manager
-                    .set_anc(AncMode::NoiseCancelling);
-            }
-            "anc-2" => {
-                let _ = app
-                    .state::<AppState>()
-                    .manager
-                    .set_anc(AncMode::Transparency);
-            }
-            "toggle-fx" => {
-                let st = app.state::<AppState>();
-                let dev = st.connected_device_name.lock().ok().and_then(|g| g.clone());
-                if let Ok(mut cfg) = st.config.lock() {
-                    cfg.apo.enabled = !cfg.apo.enabled;
-                    if cfg.apo.enabled && cfg.apo.preset_id.is_none() {
-                        cfg.apo.preset_id = Some("s2_r4_bd".to_string());
-                    }
-                    let _ = apo::apply_apo_config(app, &cfg.apo, dev.as_deref());
-                    config::save_config(&cfg);
-                    let _ = app.emit("apo-updated", &cfg.apo);
-                };
-            }
-            "quit" => app.exit(0),
-            _ => {}
+        .on_menu_event(|app, event| {
+            handle_tray_menu_event(app, event.id.as_ref());
         })
         .on_tray_icon_event(|tray, event| {
             let app = tray.app_handle();
             let st = app.state::<AppState>();
             match event {
-                // Right-click: hide popup so native context menu is clean.
+                // Hide flyout only on Right-Down if actually visible, so Windows TrackPopupMenu
+                // triggered on Right-Up is never cancelled by a spurious focus/window hide.
                 TrayIconEvent::Click {
                     button: MouseButton::Right,
+                    button_state: MouseButtonState::Down,
                     ..
                 } => {
                     st.popup_pinned.store(false, Ordering::SeqCst);
                     if let Some(w) = app.get_webview_window("popup") {
-                        let _ = w.hide();
+                        if w.is_visible().unwrap_or(false) {
+                            let _ = w.hide();
+                        }
                     }
                 }
                 // Left-click: toggle quick menu on top.
@@ -976,6 +1057,7 @@ pub fn run() {
             popup_shown_for_session: AtomicBool::new(false),
             popup_pinned: AtomicBool::new(false),
             popup_seq: AtomicU64::new(0),
+            last_tray_menu_key: Mutex::new((initial_cfg.language.clone(), false, None)),
         })
         .setup(move |app| {
             single_instance::start_wake_listener(&instance_guard, app.handle().clone());
