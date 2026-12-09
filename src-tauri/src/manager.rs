@@ -46,6 +46,8 @@ struct Inner {
     cmd_tx: Option<Sender<SessionCommand>>,
     thread: Option<JoinHandle<()>>,
     address: Option<u64>,
+    /// Bumped on every connect; event pumps from older sessions ignore state.
+    generation: u64,
     conn: ConnState,
 }
 
@@ -56,6 +58,7 @@ impl ConnectionManager {
                 cmd_tx: None,
                 thread: None,
                 address: None,
+                generation: 0,
                 conn: ConnState::default(),
             })),
         }
@@ -98,11 +101,17 @@ impl ConnectionManager {
         if let Some(tx) = inner.cmd_tx.take() {
             let _ = tx.send(SessionCommand::Disconnect);
             inner.address = None;
+            inner.generation = inner.generation.wrapping_add(1);
             // Give the old session a moment to release the socket.
             drop(inner);
             std::thread::sleep(std::time::Duration::from_millis(400));
             inner = self.inner.lock().unwrap();
         }
+
+        // A new generation invalidates the previous session's event pump, so a
+        // late `Disconnected` cannot wipe the connection we are starting now.
+        inner.generation = inner.generation.wrapping_add(1);
+        let my_generation = inner.generation;
 
         let (cmd_tx, cmd_rx) = channel::<SessionCommand>();
         let (event_tx, event_rx) = channel::<SessionEvent>();
@@ -115,35 +124,42 @@ impl ConnectionManager {
         let inner_arc = Arc::clone(&self.inner);
         std::thread::spawn(move || {
             while let Ok(event) = event_rx.recv() {
-                match &event {
-                    SessionEvent::Connected => {
-                        if let Ok(mut i) = inner_arc.lock() {
-                            i.conn.connected = true;
-                            i.conn.authenticated = false;
+                let mut is_current = false;
+                if let Ok(mut i) = inner_arc.lock() {
+                    if i.generation == my_generation {
+                        is_current = true;
+                        match &event {
+                            SessionEvent::Connected => {
+                                i.conn.connected = true;
+                                i.conn.authenticated = false;
+                            }
+                            SessionEvent::Authenticated => {
+                                i.conn.authenticated = true;
+                                i.conn.model = Some(model.clone());
+                            }
+                            SessionEvent::StateUpdated { state } => {
+                                i.conn.state = state.clone();
+                            }
+                            SessionEvent::Disconnected { .. } => {
+                                i.conn = ConnState::default();
+                                i.cmd_tx = None;
+                                i.address = None;
+                            }
                         }
-                    }
-                    SessionEvent::Authenticated => {
-                        if let Ok(mut i) = inner_arc.lock() {
-                            i.conn.authenticated = true;
-                            i.conn.model = Some(model.clone());
-                        }
-                    }
-                    SessionEvent::StateUpdated { state } => {
-                        if let Ok(mut i) = inner_arc.lock() {
-                            i.conn.state = state.clone();
-                        }
-                    }
-                    SessionEvent::Disconnected { .. } => {
-                        if let Ok(mut i) = inner_arc.lock() {
-                            i.conn = ConnState::default();
-                            i.cmd_tx = None;
-                            i.address = None;
-                        }
-                        on_event(event.clone());
-                        break;
                     }
                 }
-                on_event(event.clone());
+                let is_disconnect = matches!(event, SessionEvent::Disconnected { .. });
+                if !is_current {
+                    // Stale session: only its terminal event matters.
+                    if is_disconnect {
+                        break;
+                    }
+                    continue;
+                }
+                on_event(event);
+                if is_disconnect {
+                    break;
+                }
             }
             // Make sure the session thread is joined-ish; it exits on its own.
             let _ = handle;
@@ -217,6 +233,11 @@ impl ConnectionManager {
                 .map_err(|e| e.to_string()),
             None => Err("not connected".into()),
         }
+    }
+
+    /// Address of the session currently owned by the manager, if any.
+    pub fn active_address(&self) -> Option<u64> {
+        self.inner.lock().unwrap().address
     }
 
     pub fn disconnect(&self) -> Result<(), String> {

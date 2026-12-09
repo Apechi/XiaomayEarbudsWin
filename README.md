@@ -111,6 +111,9 @@ Product imagery is used for identification purposes only; see credits below.
 
 - [**Gadgetbridge**](https://codeberg.org/Freeyourgadget/Gadgetbridge) — the protocol
   reverse-engineering that made this possible
+- [**Hona-Cao**](https://github.com/Hona-Cao) — Windows Bluetooth radio disconnect
+  (`IOCTL_BTH_DISCONNECT_DEVICE`) and the A2DP/HFP one-shot reconnect path, from
+  [#3](https://github.com/Apechi/XiaomayEarbudsWin/pull/3)
 - [**Lucide**](https://lucide.dev) — UI icons
 - [**Tauri**](https://tauri.app) — app framework
 - Buds product image courtesy of [LMT e-shop](https://www.mmedia.lv/), used for device

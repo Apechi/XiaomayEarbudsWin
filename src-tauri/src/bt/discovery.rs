@@ -15,10 +15,22 @@ use windows::Devices::Bluetooth::Rfcomm::{RfcommDeviceService, RfcommServiceId};
 use windows::Networking::Sockets::{SocketProtectionLevel, StreamSocket};
 use windows::Win32::Devices::Bluetooth::{
     BluetoothFindDeviceClose, BluetoothFindFirstDevice, BluetoothFindFirstRadio,
-    BluetoothFindRadioClose, BluetoothFindNextDevice, BLUETOOTH_DEVICE_INFO,
-    BLUETOOTH_DEVICE_SEARCH_PARAMS, BLUETOOTH_FIND_RADIO_PARAMS,
+    BluetoothFindNextDevice, BluetoothFindNextRadio, BluetoothFindRadioClose,
+    BLUETOOTH_DEVICE_INFO, BLUETOOTH_DEVICE_SEARCH_PARAMS, BLUETOOTH_FIND_RADIO_PARAMS,
 };
-use windows::Win32::Foundation::HANDLE;
+use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Media::Audio::{
+    eAll, IDeviceTopology, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE,
+    DEVICE_STATE_ACTIVE, DEVICE_STATE_UNPLUGGED,
+};
+use windows::Win32::Media::KernelStreaming::{
+    IKsControl, KSIDENTIFIER, KSIDENTIFIER_0, KSIDENTIFIER_0_0, KSPROPERTY_TYPE_GET,
+};
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
+    COINIT_MULTITHREADED,
+};
+use windows::Win32::System::IO::DeviceIoControl;
 
 use super::wait::{wait_action, wait_op, DEFAULT_TIMEOUT};
 
@@ -148,4 +160,175 @@ fn connect_rfcomm_once(address: u64) -> Result<StreamSocket> {
     )?;
 
     Ok(socket)
+}
+
+/// Ask the Windows Bluetooth audio driver (`BthA2dp` / `BthHFAud`) to activate
+/// A2DP/HFP for the device right away via `KSPROPERTY_ONESHOT_RECONNECT`,
+/// instead of waiting on Windows' own 3–5 s activation.
+///
+/// Ported from Hona-Cao's work in #3 (`7387956`).
+pub fn reconnect_bluetooth_audio(address: u64) -> std::result::Result<usize, String> {
+    const KSPROPSETID_BTAUDIO: windows::core::GUID =
+        windows::core::GUID::from_u128(0x7fa06c40_b8f6_4c7e_8556_e8c33a12e54d);
+    const KSPROPERTY_ONESHOT_RECONNECT: u32 = 0;
+
+    let mac_needle = format!("{address:012x}");
+
+    unsafe {
+        let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let should_uninit = hr.is_ok();
+
+        let result = (|| -> std::result::Result<usize, String> {
+            let enumerator: IMMDeviceEnumerator =
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
+                    .map_err(|e| format!("MMDeviceEnumerator failed: {e}"))?;
+
+            let collection = enumerator
+                .EnumAudioEndpoints(
+                    eAll,
+                    DEVICE_STATE(DEVICE_STATE_UNPLUGGED.0 | DEVICE_STATE_ACTIVE.0),
+                )
+                .map_err(|e| format!("EnumAudioEndpoints failed: {e}"))?;
+
+            let count = collection
+                .GetCount()
+                .map_err(|e| format!("GetCount failed: {e}"))?;
+
+            let mut seen_adapters = std::collections::HashSet::<String>::new();
+            let mut triggered = 0usize;
+
+            for i in 0..count {
+                let Ok(endpoint) = collection.Item(i) else {
+                    continue;
+                };
+                let Ok(topology) = endpoint.Activate::<IDeviceTopology>(CLSCTX_ALL, None) else {
+                    continue;
+                };
+                let Ok(conn_count) = topology.GetConnectorCount() else {
+                    continue;
+                };
+                for c in 0..conn_count {
+                    let Ok(connector) = topology.GetConnector(c) else {
+                        continue;
+                    };
+                    let Ok(adapter_id_pwstr) = connector.GetDeviceIdConnectedTo() else {
+                        continue;
+                    };
+                    let adapter_id = adapter_id_pwstr.to_string().unwrap_or_default();
+                    CoTaskMemFree(Some(adapter_id_pwstr.0 as *const std::ffi::c_void));
+
+                    if adapter_id.is_empty() {
+                        continue;
+                    }
+                    let lower = adapter_id.to_lowercase();
+                    if !lower.contains(&mac_needle) || !seen_adapters.insert(lower.clone()) {
+                        continue;
+                    }
+
+                    let wide: Vec<u16> = adapter_id
+                        .encode_utf16()
+                        .chain(std::iter::once(0))
+                        .collect();
+                    let Ok(adapter_dev) =
+                        enumerator.GetDevice(windows::core::PCWSTR(wide.as_ptr()))
+                    else {
+                        continue;
+                    };
+                    let Ok(ks_ctrl) = adapter_dev.Activate::<IKsControl>(CLSCTX_ALL, None) else {
+                        continue;
+                    };
+
+                    let mut prop = KSIDENTIFIER {
+                        Anonymous: KSIDENTIFIER_0 {
+                            Anonymous: KSIDENTIFIER_0_0 {
+                                Set: KSPROPSETID_BTAUDIO,
+                                Id: KSPROPERTY_ONESHOT_RECONNECT,
+                                Flags: KSPROPERTY_TYPE_GET,
+                            },
+                        },
+                    };
+                    let mut bytes_returned = 0u32;
+                    if ks_ctrl
+                        .KsProperty(
+                            &mut prop,
+                            std::mem::size_of::<KSIDENTIFIER>() as u32,
+                            std::ptr::null_mut(),
+                            0,
+                            &mut bytes_returned,
+                        )
+                        .is_ok()
+                    {
+                        triggered += 1;
+                    }
+                }
+            }
+
+            Ok(triggered)
+        })();
+
+        if should_uninit {
+            CoUninitialize();
+        }
+        result
+    }
+}
+
+/// Disconnect a Bluetooth Classic device at the radio level via
+/// `IOCTL_BTH_DISCONNECT_DEVICE`: drops ACL/A2DP/HFP/RFCOMM links while keeping
+/// the device paired and its audio services enabled.
+///
+/// Ported from Hona-Cao's work in #3 (`7387956`).
+pub fn disconnect_bluetooth_device(address: u64) -> std::result::Result<(), String> {
+    const IOCTL_BTH_DISCONNECT_DEVICE: u32 = 0x0041_000C;
+
+    unsafe {
+        let mut radio = HANDLE::default();
+        let radio_params = BLUETOOTH_FIND_RADIO_PARAMS {
+            dwSize: std::mem::size_of::<BLUETOOTH_FIND_RADIO_PARAMS>() as u32,
+        };
+        let radio_find = BluetoothFindFirstRadio(&radio_params, &mut radio)
+            .map_err(|e| format!("BluetoothFindFirstRadio failed: {e}"))?;
+        if radio_find.is_invalid() {
+            return Err("no Bluetooth radio found".to_string());
+        }
+
+        let mut disconnected = false;
+        let mut last_err: Option<String> = None;
+
+        loop {
+            let mut bytes_returned: u32 = 0;
+            let res = DeviceIoControl(
+                radio,
+                IOCTL_BTH_DISCONNECT_DEVICE,
+                Some(&address as *const u64 as *const std::ffi::c_void),
+                std::mem::size_of::<u64>() as u32,
+                None,
+                0,
+                Some(&mut bytes_returned),
+                None,
+            );
+            let _ = CloseHandle(radio);
+
+            match res {
+                Ok(()) => {
+                    disconnected = true;
+                    break;
+                }
+                Err(e) => last_err = Some(e.to_string()),
+            }
+
+            radio = HANDLE::default();
+            if BluetoothFindNextRadio(radio_find, &mut radio).is_err() {
+                break;
+            }
+        }
+
+        let _ = BluetoothFindRadioClose(radio_find);
+
+        if disconnected {
+            Ok(())
+        } else {
+            Err(last_err.unwrap_or_else(|| "Bluetooth disconnect failed".to_string()))
+        }
+    }
 }

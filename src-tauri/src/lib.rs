@@ -37,6 +37,13 @@ fn connect_buds(
 ) -> Result<(), String> {
     let event_app = app.clone();
     let name_for_save = name.clone();
+
+    // Windows can take 3–5 s to activate A2DP/HFP after the RFCOMM link is up.
+    // Kick the audio driver in parallel so the output becomes available at once.
+    std::thread::spawn(move || {
+        let _ = bt::discovery::reconnect_bluetooth_audio(address);
+    });
+
     match state.manager.connect(address, &name, move |event| {
         // Remember the device once authentication succeeds (for auto-reconnect).
         if matches!(event, bt::session::SessionEvent::Authenticated) {
@@ -64,8 +71,19 @@ fn connect_buds(
 }
 
 #[tauri::command]
-fn disconnect_buds(state: State<AppState>) -> Result<(), String> {
-    state.manager.disconnect()
+async fn disconnect_buds(state: State<'_, AppState>) -> Result<(), String> {
+    // Capture before disconnect() clears it: the radio-level IOCTL needs the address.
+    let addr = state.manager.active_address();
+    let res = state.manager.disconnect();
+    if let Some(addr) = addr {
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            // Let the RFCOMM StreamSocket close before dropping the ACL link.
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            let _ = bt::discovery::disconnect_bluetooth_device(addr);
+        })
+        .await;
+    }
+    res
 }
 
 #[tauri::command]

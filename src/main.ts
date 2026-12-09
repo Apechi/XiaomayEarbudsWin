@@ -600,13 +600,29 @@ async function scan() {
       for (const d of devices) {
         const item = document.createElement("div");
         item.className = "device-item";
-        item.innerHTML = `
-          <span class="list-icon"><i data-lucide="bluetooth-searching"></i></span>
-          <div class="device-name"></div>
-          <button class="connect-btn">Connect</button>`;
-        item.querySelector(".device-name")!.innerHTML =
-          `<div>${d.name}</div><div class="device-sub">${d.model ?? "Unknown model"}${d.connected ? " · connected" : ""}</div>`;
-        item.querySelector("button")!.addEventListener("click", async (e) => {
+
+        const iconSpan = document.createElement("span");
+        iconSpan.className = "list-icon";
+        const iconEl = document.createElement("i");
+        iconEl.setAttribute("data-lucide", "bluetooth-searching");
+        iconSpan.appendChild(iconEl);
+
+        // NB: device names come from nearby Bluetooth devices — text only.
+        const nameBox = document.createElement("div");
+        nameBox.className = "device-name";
+        const titleDiv = document.createElement("div");
+        titleDiv.textContent = d.name;
+        const subDiv = document.createElement("div");
+        subDiv.className = "device-sub";
+        subDiv.textContent = `${d.model ?? "Unknown model"}${d.connected ? " · connected" : ""}`;
+        nameBox.append(titleDiv, subDiv);
+
+        const connectBtn = document.createElement("button");
+        connectBtn.className = "connect-btn";
+        connectBtn.textContent = "Connect";
+
+        item.append(iconSpan, nameBox, connectBtn);
+        connectBtn.addEventListener("click", async (e) => {
           const b = e.currentTarget as HTMLButtonElement;
           b.disabled = true;
           b.textContent = "…";
