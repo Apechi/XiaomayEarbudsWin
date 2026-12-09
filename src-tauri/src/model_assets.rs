@@ -279,16 +279,25 @@ pub fn resolve_model_media(
 
 /// Serves a safe relative path under `models_root_dir()` for the custom `model://` URI scheme.
 pub fn read_model_file(rel_path: &str) -> Option<(Vec<u8>, &'static str)> {
+    read_model_file_in(&models_root_dir(), rel_path)
+}
+
+fn read_model_file_in(root: &Path, rel_path: &str) -> Option<(Vec<u8>, &'static str)> {
     let clean = rel_path.trim_start_matches('/');
-    if clean.is_empty() || clean.contains("..") || clean.contains('\\') {
+    if clean.is_empty()
+        || clean.contains("..")
+        || clean.contains('\\')
+        || clean.contains(':')
+        || Path::new(clean).is_absolute()
+    {
         return None;
     }
-    let root = models_root_dir();
-    let full = root.join(clean);
-    if !full.is_file() {
+    let canon_root = fs::canonicalize(root).ok()?;
+    let canon_full = fs::canonicalize(canon_root.join(clean)).ok()?;
+    if !canon_full.starts_with(&canon_root) || !canon_full.is_file() {
         return None;
     }
-    let bytes = fs::read(&full).ok()?;
+    let bytes = fs::read(&canon_full).ok()?;
     let lower = clean.to_lowercase();
     let mime = if lower.ends_with(".webp") {
         "image/webp"
@@ -298,4 +307,29 @@ pub fn read_model_file(rel_path: &str) -> Option<(Vec<u8>, &'static str)> {
         "application/octet-stream"
     };
     Some((bytes, mime))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_model_file_in;
+    use std::fs;
+
+    #[test]
+    fn rejects_path_traversal_and_absolute_paths() {
+        let dir = std::env::temp_dir().join(format!(
+            "xiaomi_earbuds_model_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("ok.webp"), b"WEBP").unwrap();
+
+        assert!(read_model_file_in(&dir, "/ok.webp").is_some());
+        assert!(read_model_file_in(&dir, "/../ok.webp").is_none());
+        assert!(read_model_file_in(&dir, "/C:/Windows/win.ini").is_none());
+        assert!(read_model_file_in(&dir, "/..\\Windows\\win.ini").is_none());
+        assert!(read_model_file_in(&dir, "/").is_none());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

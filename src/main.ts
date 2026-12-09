@@ -721,13 +721,30 @@ async function scan(liveInquiry = false) {
         const btnText = d.paired
           ? t(currentLang, "connect")
           : t(currentLang, "pair_connect");
-        item.innerHTML = `
-          <span class="list-icon"><i data-lucide="bluetooth-searching"></i></span>
-          <div class="device-name"></div>
-          <button class="connect-btn">${btnText}</button>`;
-        item.querySelector(".device-name")!.innerHTML =
-          `<div>${d.name}</div><div class="device-sub">${typeLabel} · ${stateLabel}</div>`;
-        item.querySelector("button")!.addEventListener("click", async (e) => {
+        const iconSpan = document.createElement("span");
+        iconSpan.className = "list-icon";
+        const iconEl = document.createElement("i");
+        iconEl.setAttribute("data-lucide", "bluetooth-searching");
+        iconSpan.appendChild(iconEl);
+
+        const nameBox = document.createElement("div");
+        nameBox.className = "device-name";
+        const titleDiv = document.createElement("div");
+        titleDiv.textContent = d.name;
+        const subDiv = document.createElement("div");
+        subDiv.className = "device-sub";
+        subDiv.textContent = `${typeLabel} · ${stateLabel}`;
+        nameBox.appendChild(titleDiv);
+        nameBox.appendChild(subDiv);
+
+        const connectBtn = document.createElement("button");
+        connectBtn.className = "connect-btn";
+        connectBtn.textContent = btnText;
+
+        item.appendChild(iconSpan);
+        item.appendChild(nameBox);
+        item.appendChild(connectBtn);
+        connectBtn.addEventListener("click", async (e) => {
           const b = e.currentTarget as HTMLButtonElement;
           b.disabled = true;
           b.textContent = "…";
@@ -752,7 +769,11 @@ async function scan(liveInquiry = false) {
       renderIcons();
     }
   } catch (e) {
-    list.innerHTML = `<div class="picker-hint">${t(currentLang, "err_scan")}: ${String(e)}</div>`;
+    list.textContent = "";
+    const hint = document.createElement("div");
+    hint.className = "picker-hint";
+    hint.textContent = `${t(currentLang, "err_scan")}: ${String(e)}`;
+    list.appendChild(hint);
   } finally {
     btn.disabled = false;
     if (nearbyBtn) nearbyBtn.disabled = false;

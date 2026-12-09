@@ -227,13 +227,17 @@ window.addEventListener("DOMContentLoaded", () => {
   });
 
   $("fx-toggle").addEventListener("click", async () => {
+    const btn = $("fx-toggle") as HTMLButtonElement;
     try {
       const cfg = await invoke<ApoConfig>("toggle_reverb");
+      btn.title = "";
       lastReverbEnabled = cfg.enabled;
       lastReverbPresetId = cfg.preset_id;
       renderReverb();
-    } catch {
-      /* ignore */
+    } catch (err) {
+      btn.title = String(err);
+      console.error("toggle_reverb failed:", err);
+      renderReverb();
     }
   });
 

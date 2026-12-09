@@ -581,18 +581,23 @@ fn toggle_mute() -> Result<volume::VolumeState, String> {
 #[tauri::command]
 fn toggle_reverb(app: AppHandle, state: State<AppState>) -> Result<config::ApoConfig, String> {
     let dev = state.connected_device_name.lock().ok().and_then(|g| g.clone());
-    let next_apo = {
-        let mut cfg = state.config.lock().unwrap();
-        cfg.apo.enabled = !cfg.apo.enabled;
-        if cfg.apo.enabled && cfg.apo.preset_id.is_none() {
-            cfg.apo.preset_id = Some("s2_r4_bd".to_string());
-        }
-        apo::apply_apo_config(&app, &cfg.apo, dev.as_deref())?;
-        config::save_config(&cfg);
+    let mut candidate = {
+        let cfg = state.config.lock().unwrap();
         cfg.apo.clone()
     };
-    let _ = app.emit("apo-updated", &next_apo);
-    Ok(next_apo)
+    candidate.enabled = !candidate.enabled;
+    if candidate.enabled && candidate.preset_id.is_none() {
+        candidate.preset_id = Some("s2_r4_bd".to_string());
+    }
+    // Apply before mutating or saving state so failures never leave state out of sync.
+    apo::apply_apo_config(&app, &candidate, dev.as_deref())?;
+    {
+        let mut cfg = state.config.lock().unwrap();
+        cfg.apo = candidate.clone();
+        config::save_config(&cfg);
+    }
+    let _ = app.emit("apo-updated", &candidate);
+    Ok(candidate)
 }
 
 #[tauri::command]
@@ -1072,7 +1077,7 @@ pub fn run() {
                 }
             }
 
-            if !initial_cfg.apo.apo_dir.is_empty() {
+            if initial_cfg.apo.enabled && !initial_cfg.apo.apo_dir.is_empty() {
                 let _ = apo::apply_apo_config(app.handle(), &initial_cfg.apo, None);
             }
 

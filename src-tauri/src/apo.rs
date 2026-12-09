@@ -292,7 +292,15 @@ fn ensure_include_line(config_dir: &Path) -> Result<(), String> {
     let main_cfg = config_dir.join("config.txt");
     let include_line = format!("Include: {FX_FILENAME}");
 
-    let existing = fs::read_to_string(&main_cfg).unwrap_or_default();
+    let (existing, existed) = match fs::read_to_string(&main_cfg) {
+        Ok(content) => (content, true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (String::new(), false),
+        Err(e) => {
+            return Err(format!(
+                "Refusing to overwrite unreadable/non-UTF-8 Equalizer APO config.txt: {e}"
+            ));
+        }
+    };
 
     // Neutralize Equalizer APO's stock factory sample lines (`Preamp: -6 dB`, `Include: example.txt`)
     // which otherwise permanently cut global volume by -6 dB even when Reverb is turned OFF.
@@ -321,6 +329,12 @@ fn ensure_include_line(config_dir: &Path) -> Result<(), String> {
     }
 
     if modified {
+        if existed {
+            let backup = config_dir.join("config.txt.xiaomi-earbuds.bak");
+            if !backup.exists() {
+                let _ = fs::copy(&main_cfg, &backup);
+            }
+        }
         let updated = format!("{}\r\n", cleaned_lines.join("\r\n"));
         fs::write(&main_cfg, updated)
             .map_err(|e| format!("Failed to update Equalizer APO config.txt: {e}"))?;
@@ -328,13 +342,22 @@ fn ensure_include_line(config_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn sanitize_device_filter(raw: &str) -> String {
+    let cleaned: String = raw.chars().filter(|c| !c.is_control()).collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        "all".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
 pub fn resolve_device_filter(cfg: &ApoConfig, connected_device_name: Option<&str>) -> String {
     match cfg.device_scope.trim() {
         "" | "auto" => connected_device_name
-            .filter(|s| !s.trim().is_empty())
-            .map(|s| s.trim().to_string())
+            .map(sanitize_device_filter)
             .unwrap_or_else(|| "all".to_string()),
-        other => other.to_string(),
+        other => sanitize_device_filter(other),
     }
 }
 
@@ -379,14 +402,18 @@ pub fn apply_apo_config(
         ));
     }
 
-    ensure_include_line(&config_dir)?;
     let fx_path = config_dir.join(FX_FILENAME);
 
     if !cfg.enabled {
-        fs::write(&fx_path, "# Xiaomi Earbuds Desktop: Global FX disabled\r\n")
-            .map_err(|e| format!("Failed to write {FX_FILENAME}: {e}"))?;
+        // Do not touch user's config.txt when global FX is disabled.
+        if fx_path.exists() {
+            fs::write(&fx_path, "# Xiaomi Earbuds Desktop: Global FX disabled\r\n")
+                .map_err(|e| format!("Failed to write {FX_FILENAME}: {e}"))?;
+        }
         return Ok(());
     }
+
+    ensure_include_line(&config_dir)?;
 
     let (rel_44, rel_48) = match cfg.preset_id.as_deref() {
         Some("custom") => {
@@ -555,4 +582,43 @@ try {
 #[cfg(not(windows))]
 pub fn download_and_install_apo() -> Result<String, String> {
     Err("Only supported on Windows".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ensure_include_line, sanitize_device_filter};
+    use std::fs;
+
+    #[test]
+    fn sanitize_strips_control_chars_and_newlines() {
+        assert_eq!(
+            sanitize_device_filter("Redmi Buds\r\nDevice: all\nVSTPlugin: evil.dll"),
+            "Redmi BudsDevice: allVSTPlugin: evil.dll"
+        );
+        assert_eq!(sanitize_device_filter("  \r\n\t "), "all");
+    }
+
+    #[test]
+    fn ensure_include_line_preserves_non_utf8_and_backs_up_utf8() {
+        let dir = std::env::temp_dir().join(format!(
+            "xiaomi_earbuds_apo_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let cfg = dir.join("config.txt");
+        let raw_non_utf8 = vec![0xFF, 0xFE, 0x41, 0x00];
+        fs::write(&cfg, &raw_non_utf8).unwrap();
+        assert!(ensure_include_line(&dir).is_err());
+        assert_eq!(fs::read(&cfg).unwrap(), raw_non_utf8);
+
+        fs::write(&cfg, "Preamp: -6 dB\r\nInclude: example.txt\r\n").unwrap();
+        assert!(ensure_include_line(&dir).is_ok());
+        assert!(dir.join("config.txt.xiaomi-earbuds.bak").is_file());
+        let updated = fs::read_to_string(&cfg).unwrap();
+        assert!(updated.contains("Include: xiaomibuds_fx.txt"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
