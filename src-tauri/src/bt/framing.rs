@@ -9,6 +9,7 @@ pub const TYPE_PHONE_REQUEST: u8 = 0xC4;
 pub const TYPE_RESPONSE: u8 = 0x04;
 pub const TYPE_EARBUDS_REQUEST: u8 = 0xC0;
 pub const TYPE_EARBUDS_NOTIFY: u8 = 0xC7;
+pub const TYPE_EARBUDS_NOTIFY_NO_ACK: u8 = 0x87;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MessageType {
@@ -16,6 +17,7 @@ pub enum MessageType {
     Response,
     EarbudsRequest,
     EarbudsNotify,
+    EarbudsNotifyNoAck,
     Unknown(u8),
 }
 
@@ -26,6 +28,7 @@ impl MessageType {
             MessageType::Response => TYPE_RESPONSE,
             MessageType::EarbudsRequest => TYPE_EARBUDS_REQUEST,
             MessageType::EarbudsNotify => TYPE_EARBUDS_NOTIFY,
+            MessageType::EarbudsNotifyNoAck => TYPE_EARBUDS_NOTIFY_NO_ACK,
             MessageType::Unknown(c) => c,
         }
     }
@@ -36,12 +39,19 @@ impl MessageType {
             TYPE_RESPONSE => MessageType::Response,
             TYPE_EARBUDS_REQUEST => MessageType::EarbudsRequest,
             TYPE_EARBUDS_NOTIFY => MessageType::EarbudsNotify,
+            TYPE_EARBUDS_NOTIFY_NO_ACK => MessageType::EarbudsNotifyNoAck,
             c => MessageType::Unknown(c),
         }
     }
 
-    /// Request types carry the 0x40 bit and have a shorter (no 0x00 pad) header.
+    /// Request and notification types carry bit 7 (0x80) and use the shorter 8-byte
+    /// header (no 0x00 status byte). Responses (0x04) clear bit 7 and include the status byte.
     pub fn is_request(self) -> bool {
+        self.code() & 0x80 != 0
+    }
+
+    /// Bit 6 (0x40) indicates the peer expects an ACK/response (e.g. 0xC7 vs 0x87).
+    pub fn expects_ack(self) -> bool {
         self.code() & 0x40 != 0
     }
 }
@@ -215,5 +225,16 @@ mod tests {
         let parsed = Message::from_bytes(&bytes).unwrap();
         assert_eq!(parsed.msg_type, MessageType::Response);
         assert_eq!(parsed.payload, vec![0x01]);
+    }
+
+    #[test]
+    fn parse_notify_0x87_without_status_byte() {
+        // Real REDMI Buds 6 Pro Gaming frame: type=0x87, op=0x0E, payload_len=6, seq=1, payload=[04,00,5F,E4,4B]
+        let raw = [0xFE, 0xDC, 0xBA, 0x87, 0x0E, 0x00, 0x06, 0x01, 0x04, 0x00, 0x5F, 0xE4, 0x4B, 0xEF];
+        let parsed = Message::from_bytes(&raw).unwrap();
+        assert_eq!(parsed.msg_type, MessageType::EarbudsNotifyNoAck);
+        assert!(!parsed.msg_type.expects_ack());
+        assert_eq!(parsed.sequence, 1);
+        assert_eq!(parsed.payload, vec![0x04, 0x00, 0x5F, 0xE4, 0x4B]);
     }
 }

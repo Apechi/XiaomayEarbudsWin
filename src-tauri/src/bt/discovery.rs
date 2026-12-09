@@ -3,7 +3,7 @@
 use serde::Serialize;
 use windows::core::{Error, GUID, HRESULT, Result};
 
-use windows::Devices::Bluetooth::Rfcomm::{RfcommDeviceService, RfcommServiceId};
+use windows::Devices::Bluetooth::Rfcomm::RfcommDeviceService;
 use windows::Devices::Bluetooth::{BluetoothCacheMode, BluetoothDevice};
 use windows::Devices::Enumeration::{
     DeviceInformationCustomPairing, DevicePairingKinds, DevicePairingRequestedEventArgs,
@@ -564,28 +564,39 @@ fn connect_rfcomm_once(address: u64) -> Result<StreamSocket> {
         DEFAULT_TIMEOUT,
     )?;
 
-    let mut chosen: Option<(&str, RfcommDeviceService)> = None;
-    for (label, guid) in XIAOMI_CTRL_UUIDS {
-        let Ok(service_id) = RfcommServiceId::FromUuid(*guid) else {
-            continue;
-        };
-        let Ok(op) =
-            device.GetRfcommServicesForIdWithCacheModeAsync(&service_id, BluetoothCacheMode::Uncached)
-        else {
-            continue;
-        };
-        if let Ok(result) = wait_op(op, DEFAULT_TIMEOUT) {
-            if let Ok(services) = result.Services() {
-                if services.Size().unwrap_or(0) > 0 {
-                    if let Ok(svc) = services.GetAt(0) {
-                        logger::log("rfcomm", format!("Matched service {label} on {address:012X}"));
-                        chosen = Some((label, svc));
-                        break;
-                    }
+    let find_best_service = |cache_mode: BluetoothCacheMode| -> Option<(&'static str, RfcommDeviceService)> {
+        let svc_op = device.GetRfcommServicesWithCacheModeAsync(cache_mode).ok()?;
+        let result = wait_op(svc_op, DEFAULT_TIMEOUT).ok()?;
+        let services = result.Services().ok()?;
+        let count = services.Size().unwrap_or(0);
+        let mut best: Option<(usize, &'static str, RfcommDeviceService)> = None;
+        for i in 0..count {
+            let Ok(svc) = services.GetAt(i) else { continue };
+            let Ok(svc_id) = svc.ServiceId() else { continue };
+            let Ok(uuid) = svc_id.Uuid() else { continue };
+            if let Some((prio, (label, _))) = XIAOMI_CTRL_UUIDS
+                .iter()
+                .enumerate()
+                .find(|(_, (_, g))| *g == uuid)
+            {
+                if best.as_ref().map_or(true, |(bp, _, _)| prio < *bp) {
+                    best = Some((prio, *label, svc));
                 }
             }
         }
-    }
+        best.map(|(_, label, svc)| {
+            logger::log(
+                "rfcomm",
+                format!("Matched service {label} (cache={cache_mode:?}) on {address:012X}"),
+            );
+            (label, svc)
+        })
+    };
+
+    // Prefer Cached first (instant, avoids missing xiaomi-fd2d while ACL/A2DP is still settling
+    // and accidentally falling back to non-auth spp-1101); fall back to Uncached if needed.
+    let chosen = find_best_service(BluetoothCacheMode::Cached)
+        .or_else(|| find_best_service(BluetoothCacheMode::Uncached));
 
     let Some((label, service)) = chosen else {
         let all = probe_all_rfcomm_services(address);

@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Xiaomi Earbuds",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "identifier": "com.honacao.xiaomibuds",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -31,7 +31,8 @@
     "active": true,
     "targets": "all",
     "resources": [
-      "resources/ir/*"
+      "resources/ir/*",
+      "resources/models/*"
     ],
     "icon": [
       "icons/32x32.png",

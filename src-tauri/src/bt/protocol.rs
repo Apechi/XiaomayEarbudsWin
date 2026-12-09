@@ -329,14 +329,18 @@ impl Protocol {
         let mut got = false;
         while i + 1 < payload.len() {
             let len = payload[i] as usize;
+            if len == 0 || i + 1 + len > payload.len() {
+                break;
+            }
             let index = payload[i + 1];
+            let data = &payload[i + 2..i + 1 + len];
             match index {
-                0x00 if i + 2 + 3 <= payload.len() => {
-                    parse_battery(&payload[i + 2..i + 5], state);
+                0x00 if data.len() >= 3 => {
+                    parse_battery(&data[..3], state);
                     got = true;
                 }
-                0x04 if i + 2 < payload.len() => {
-                    state.anc_mode = Some(payload[i + 2]);
+                0x04 if !data.is_empty() => {
+                    state.anc_mode = Some(data[0]);
                     got = true;
                 }
                 _ => {}
@@ -351,11 +355,15 @@ impl Protocol {
         let mut i = 0usize;
         while i + 1 < payload.len() {
             let len = payload[i] as usize;
+            if len == 0 || i + 1 + len > payload.len() {
+                break;
+            }
             let index = payload[i + 1];
+            let data = &payload[i + 2..i + 1 + len];
             match index {
-                0x09 if i + 2 < payload.len() => state.anc_mode = Some(payload[i + 2]),
-                0x0A if i + 2 < payload.len() => {
-                    state.wearing_detection = Some(payload[i + 2] == 0x00)
+                0x09 if !data.is_empty() => state.anc_mode = Some(data[0]),
+                0x0A if !data.is_empty() => {
+                    state.wearing_detection = Some(data[0] == 0x00)
                 }
                 _ => {}
             }
@@ -416,14 +424,22 @@ impl Protocol {
         }
     }
 
-    /// Decode a NOTIFY_CONFIG payload (async ANC/strength notify).
+    /// Decode a NOTIFY_CONFIG payload (async effect strength / config notify).
+    /// Format: `[len][0x00][config_id][values...]`, e.g. `[04, 00, 0B, target, mode]`.
     pub fn decode_notify_config(payload: &[u8], state: &mut DeviceState) {
         let mut i = 0usize;
-        while i + 1 < payload.len() {
+        while i + 2 < payload.len() {
             let len = payload[i] as usize;
+            if len < 2 || i + 1 + len > payload.len() {
+                break;
+            }
             let index = payload[i + 2];
             match index {
-                0x0B if i + 4 < payload.len() => state.anc_mode = Some(payload[i + 3]),
+                0x0B if i + 4 < i + 1 + len => match payload[i + 3] {
+                    1 => state.effect_strength_anc = Some(payload[i + 4]),
+                    2 => state.effect_strength_transparency = Some(payload[i + 4]),
+                    _ => {}
+                },
                 _ => {}
             }
             i += len + 1;
@@ -512,5 +528,22 @@ mod tests {
         assert_eq!(st.firmware.as_deref(), Some("3.0.0.6"));
         assert_eq!(st.battery.left, Some(100));
         assert_eq!(st.battery.right, Some(100));
+    }
+
+    #[test]
+    fn malformed_decoders_do_not_panic() {
+        let mut st = DeviceState::default();
+        // 2-byte payload used to panic at payload[i + 2] in decode_notify_config.
+        Protocol::decode_notify_config(&[0x01, 0x00], &mut st);
+        Protocol::decode_notify_config(&[0x00, 0x00, 0x0B], &mut st);
+        Protocol::decode_notify_config(&[0xFF, 0x00, 0x0B, 0x01], &mut st);
+        Protocol::decode_notify_config(&[0x04, 0x00, 0x0B, 0x02, 0x01], &mut st);
+        assert_eq!(st.effect_strength_transparency, Some(0x01));
+        assert_eq!(st.anc_mode, None);
+
+        Protocol::decode_device_update(&[0x00, 0x00], &mut st);
+        Protocol::decode_device_update(&[0xFF, 0x00, 0x64], &mut st);
+        Protocol::decode_run_info(&[0x00, 0x09], &mut st);
+        Protocol::decode_run_info(&[0xFF, 0x09, 0x01], &mut st);
     }
 }

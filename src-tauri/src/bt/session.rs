@@ -39,7 +39,7 @@ pub enum SessionCommand {
     Disconnect,
 }
 
-const LOOP_TICK: Duration = Duration::from_millis(50);
+const LOOP_TICK: Duration = Duration::from_millis(15);
 
 pub fn run_session(
     address: u64,
@@ -120,15 +120,15 @@ fn run_session_inner(
     let mut phone_authed = false;
     let mut buds_authed = false;
     let mut auth_retried = false;
-    let mut auth_deadline = 0u32; // ticks of LOOP_TICK (50ms); 10s = 200 ticks
+    let mut auth_deadline = 0u32; // ticks of LOOP_TICK (15ms); 10s = ~667 ticks
     while !(phone_authed && buds_authed) {
         auth_deadline += 1;
-        if auth_deadline == 45 && !phone_authed && !buds_authed && !auth_retried {
+        if auth_deadline == 150 && !phone_authed && !buds_authed && !auth_retried {
             auth_retried = true;
             crate::logger::log("proto", "No auth reply after 2.25s; resending StartAuthentication");
             let _ = send(&writer, &proto.encode_start_authentication().encode());
         }
-        if auth_deadline > 200 {
+        if auth_deadline > 667 {
             // Fallback: if one side completed and the other never sent a challenge, proceed.
             if phone_authed || buds_authed {
                 break;
@@ -186,8 +186,8 @@ fn run_session_inner(
         }
         main_ticks = main_ticks.saturating_add(1);
 
-        // Send at most 1 queued query every 2 ticks (~100ms) while keeping RX drained.
-        if !tx_queue.is_empty() && (main_ticks == 1 || main_ticks.saturating_sub(last_tx_tick) >= 2) {
+        // Send at most 1 queued query every 3 ticks (~45ms) while keeping RX drained.
+        if !tx_queue.is_empty() && (main_ticks == 1 || main_ticks.saturating_sub(last_tx_tick) >= 3) {
             if let Some(pkt) = tx_queue.pop_front() {
                 let _ = send(&writer, &pkt);
                 last_tx_tick = main_ticks;
@@ -201,14 +201,14 @@ fn run_session_inner(
             || state.battery.right.is_some();
         if !synced
             && tx_queue.is_empty()
-            && ((retries_done == 0 && main_ticks >= 50) || (retries_done == 1 && main_ticks >= 110))
+            && ((retries_done == 0 && main_ticks >= 165) || (retries_done == 1 && main_ticks >= 365))
         {
             retries_done += 1;
             crate::logger::log(
                 "proto",
                 format!(
                     "No device info yet after {}ms; re-queuing initial sync (#{retries_done})",
-                    main_ticks * 50
+                    main_ticks * 15
                 ),
             );
             tx_queue.push_back(proto.encode_get_device_info().encode());
@@ -414,8 +414,10 @@ fn process_message(
         }
         Opcode::ReportStatus => {
             Protocol::decode_device_update(&msg.payload, state);
-            let seq = msg.sequence;
-            send(writer, &proto.encode_status_ack(seq).encode())?;
+            if msg.msg_type.expects_ack() {
+                let seq = msg.sequence;
+                let _ = send(writer, &proto.encode_status_ack(seq).encode());
+            }
             let _ = event_tx.send(SessionEvent::StateUpdated { state: state.clone() });
         }
         Opcode::GetConfig => {
@@ -424,8 +426,10 @@ fn process_message(
         }
         Opcode::NotifyConfig => {
             Protocol::decode_notify_config(&msg.payload, state);
-            let seq = msg.sequence;
-            send(writer, &proto.encode_notify_config_ack(seq).encode())?;
+            if msg.msg_type.expects_ack() {
+                let seq = msg.sequence;
+                let _ = send(writer, &proto.encode_notify_config_ack(seq).encode());
+            }
             let _ = event_tx.send(SessionEvent::StateUpdated { state: state.clone() });
         }
         _ => {}

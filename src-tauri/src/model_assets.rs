@@ -85,7 +85,10 @@ pub fn default_fast_connect_id(model_or_name: &str) -> Option<&'static str> {
     if s.contains("buds 7s") {
         return Some("01013305");
     }
-    if s.contains("redmi buds 6 pro") && !s.contains("gaming") && !s.contains("电竞") {
+    if s.contains("redmi buds 6 pro") && (s.contains("gaming") || s.contains("电竞")) {
+        return Some("01011F07");
+    }
+    if s.contains("redmi buds 6 pro") {
         return Some("01011F06");
     }
     if s.contains("redmi buds 6") && (s.contains("青春") || s.contains("lite")) {
@@ -135,9 +138,14 @@ pub fn default_fast_connect_id(model_or_name: &str) -> Option<&'static str> {
 }
 
 fn slugify(s: &str) -> String {
+    let normalized = s
+        .trim()
+        .replace("电竞版", " gaming ")
+        .replace("电竞", " gaming ")
+        .to_lowercase();
     let mut out = String::new();
     let mut last_dash = false;
-    for ch in s.trim().to_lowercase().chars() {
+    for ch in normalized.chars() {
         if ch.is_ascii_alphanumeric() {
             out.push(ch);
             last_dash = false;
@@ -237,39 +245,65 @@ pub fn resolve_model_media(
     let root = models_root_dir();
     let slug = slugify(model_or_name);
 
-    // 1. Hardware-detected deviceId (exact model + colorway) or model default.
-    let candidate_id = detected_device_id
+    // 1. Hardware-detected deviceId (exact model + colorway) first.
+    let mut candidate_ids: Vec<String> = Vec::new();
+    if let Some(id) = detected_device_id
         .map(|s| s.trim().to_ascii_uppercase())
         .filter(|s| !s.is_empty())
-        .or_else(|| default_fast_connect_id(model_or_name).map(|s| s.to_string()));
+    {
+        candidate_ids.push(id);
+    }
 
-    if let Some(id) = candidate_id {
+    // Check hardware-detected ID first.
+    if let Some(id) = candidate_ids.first() {
         let direct = format!("fc_{id}.webp");
         if root.join(&direct).is_file() {
             return ModelMedia {
                 poster: Some(model_url(&direct)),
-                device_id: Some(id),
+                device_id: Some(id.clone()),
             };
         }
         if allow_download {
-            if let Some(fname) = ensure_fc_poster_downloaded(&root, &id) {
+            if let Some(fname) = ensure_fc_poster_downloaded(&root, id) {
                 return ModelMedia {
                     poster: Some(model_url(&fname)),
-                    device_id: Some(id),
+                    device_id: Some(id.clone()),
                 };
             }
         }
     }
 
-    // 2. Bundled/local official transparent image by model slug (e.g. `redmi-buds-5-pro-gaming.png`).
+    // 2. Bundled/local official transparent image by model slug (e.g. `redmi-buds-5-pro-gaming.webp`).
     if !slug.is_empty() {
         for ext in ["webp", "png"] {
             let fname = format!("{slug}.{ext}");
             if root.join(&fname).is_file() {
                 return ModelMedia {
                     poster: Some(model_url(&fname)),
-                    device_id: None,
+                    device_id: candidate_ids.first().cloned(),
                 };
+            }
+        }
+    }
+
+    // 3. Fallback to model default Fast Connect ID (e.g. REDMI Buds 6 Pro Gaming -> 01011F06).
+    if let Some(default_id) = default_fast_connect_id(model_or_name) {
+        let id = default_id.to_string();
+        if !candidate_ids.iter().any(|c| c == &id) {
+            let direct = format!("fc_{id}.webp");
+            if root.join(&direct).is_file() {
+                return ModelMedia {
+                    poster: Some(model_url(&direct)),
+                    device_id: Some(id),
+                };
+            }
+            if allow_download {
+                if let Some(fname) = ensure_fc_poster_downloaded(&root, &id) {
+                    return ModelMedia {
+                        poster: Some(model_url(&fname)),
+                        device_id: Some(id),
+                    };
+                }
             }
         }
     }
@@ -331,5 +365,11 @@ mod tests {
         assert!(read_model_file_in(&dir, "/").is_none());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn gaming_cn_slug_matches_bundled_webp() {
+        assert_eq!(super::slugify("REDMI Buds 6 Pro 电竞版"), "redmi-buds-6-pro-gaming");
+        assert_eq!(super::slugify("REDMI Buds 6 Pro Gaming"), "redmi-buds-6-pro-gaming");
     }
 }
