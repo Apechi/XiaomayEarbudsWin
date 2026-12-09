@@ -13,7 +13,7 @@ use windows::core::{Error, HRESULT, Result};
 use windows::Storage::Streams::{ByteOrder, DataReader, DataWriter, InputStreamOptions};
 
 use super::discovery::connect_rfcomm;
-use super::framing::{Message, MessageType, Opcode};
+use super::framing::{FrameDecoder, Message, MessageType, Opcode};
 use super::protocol::{AncMode, DeviceState, Protocol};
 use super::wait::{wait_op, wait_op_forever, DEFAULT_TIMEOUT};
 
@@ -108,6 +108,8 @@ fn run_session_inner(
     // ---- Auth handshake -------------------------------------------------
     let mut proto = Protocol::new();
     let mut state = DeviceState::default();
+    // One decoder for the whole session: frames can straddle read boundaries.
+    let mut frames = FrameDecoder::new();
 
     send(&writer, &proto.encode_start_authentication().encode())?;
 
@@ -124,7 +126,7 @@ fn run_session_inner(
         }
         match chunk_rx.recv_timeout(LOOP_TICK) {
             Ok(Ok(bytes)) => {
-                for msg in Message::split_piggybacked(&bytes) {
+                for msg in frames.push(&bytes) {
                     if process_message(
                         msg,
                         &mut proto,
@@ -162,7 +164,7 @@ fn run_session_inner(
         }
         match chunk_rx.recv_timeout(LOOP_TICK) {
             Ok(Ok(bytes)) => {
-                for msg in Message::split_piggybacked(&bytes) {
+                for msg in frames.push(&bytes) {
                     process_message(
                         msg,
                         &mut proto,

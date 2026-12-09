@@ -15,7 +15,7 @@ use std::time::Duration;
 use windows::Storage::Streams::{ByteOrder, DataReader, DataWriter, InputStreamOptions};
 
 use app_lib::bt::discovery::connect_rfcomm;
-use app_lib::bt::framing::{Message, MessageType, Opcode};
+use app_lib::bt::framing::{FrameDecoder, Message, MessageType, Opcode};
 use app_lib::bt::protocol::Protocol;
 use app_lib::bt::wait::{wait_op, wait_op_forever, DEFAULT_TIMEOUT};
 
@@ -72,6 +72,7 @@ fn main() {
 
     // ---- Auth handshake ----
     let mut proto = Protocol::new();
+    let mut frames = FrameDecoder::new();
     send(&writer, proto.encode_start_authentication());
     let mut authenticated = false;
     while !authenticated {
@@ -79,7 +80,7 @@ fn main() {
             Ok(b) => b,
             Err(_) => panic!("no auth reply from buds"),
         };
-        for msg in Message::split_piggybacked(&bytes) {
+        for msg in frames.push(&bytes) {
             match msg.opcode {
                 Opcode::AuthChallenge => {
                     if msg.msg_type == MessageType::Response {
@@ -107,7 +108,7 @@ fn main() {
     // Ask for current EQ preset, then drain replies for a moment, ACKing
     // status notifications so the buds don't drop us.
     send(&writer, proto.encode_get_config(0x07));
-    drain_and_ack(&rx, &writer, &mut proto, 1500);
+    drain_and_ack(&rx, &writer, &mut proto, &mut frames, 1500);
 
     if mode == "curve" {
         println!("alternating dramatic curves, 6s each, 5 rounds — listen!");
@@ -116,10 +117,10 @@ fn main() {
         for round in 0..5 {
             println!(">>> round {}: BASS curve {bass:?}", round + 1);
             send(&writer, proto.encode_eq_curve(&bass));
-            drain_and_ack(&rx, &writer, &mut proto, 5900);
+            drain_and_ack(&rx, &writer, &mut proto, &mut frames, 5900);
             println!(">>> round {}: TREBLE curve {treble:?}", round + 1);
             send(&writer, proto.encode_eq_curve(&treble));
-            drain_and_ack(&rx, &writer, &mut proto, 5900);
+            drain_and_ack(&rx, &writer, &mut proto, &mut frames, 5900);
         }
         println!("restoring flat curve");
         send(&writer, proto.encode_eq_curve(&[0; 10]));
@@ -142,7 +143,7 @@ fn main() {
         for (id, name) in NAMES {
             println!(">>> GET_CONFIG {id:#04x} ({name})");
             send(&writer, proto.encode_get_config(*id));
-            drain_and_ack(&rx, &writer, &mut proto, 700);
+            drain_and_ack(&rx, &writer, &mut proto, &mut frames, 700);
         }
         println!("probe done — configs that answered above are supported");
     } else {
@@ -155,7 +156,7 @@ fn main() {
         for v in from..=to {
             println!(">>> preset value {v}");
             send(&writer, proto.encode_eq_preset(v));
-            drain_and_ack(&rx, &writer, &mut proto, 2900);
+            drain_and_ack(&rx, &writer, &mut proto, &mut frames, 2900);
         }
     }
     println!("done");
@@ -166,6 +167,7 @@ fn drain_and_ack(
     rx: &mpsc::Receiver<Vec<u8>>,
     writer: &DataWriter,
     proto: &mut Protocol,
+    frames: &mut FrameDecoder,
     ms: u64,
 ) {
     let deadline = std::time::Instant::now() + Duration::from_millis(ms);
@@ -176,7 +178,7 @@ fn drain_and_ack(
         }
         match rx.recv_timeout(remaining) {
             Ok(bytes) => {
-                for msg in Message::split_piggybacked(&bytes) {
+                for msg in frames.push(&bytes) {
                     match msg.opcode {
                         Opcode::ReportStatus => {
                             let seq = msg.sequence;

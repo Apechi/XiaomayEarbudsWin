@@ -305,9 +305,48 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Log panics to a file: release builds use `panic = "abort"`, so without
+/// this a crash leaves no trace at all.
+fn install_panic_logger() {
+    std::panic::set_hook(Box::new(|info| {
+        use std::io::Write;
+
+        let location = info
+            .location()
+            .map(|l| format!("{}:{}", l.file(), l.line()))
+            .unwrap_or_else(|| "unknown location".to_string());
+        let message = info
+            .payload()
+            .downcast_ref::<&str>()
+            .map(|s| (*s).to_string())
+            .or_else(|| info.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "unknown panic".to_string());
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+
+        let backtrace = format!("{:?}", std::backtrace::Backtrace::force_capture());
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(config::crash_log_path())
+        {
+            let _ = writeln!(file, "[{stamp}] panic at {location}: {message}\n{backtrace}");
+        }
+        eprintln!("panic at {location}: {message}");
+    }));
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    install_panic_logger();
     tauri::Builder::default()
+        // Must be registered first: a second launch must not open a second
+        // tray icon and RFCOMM session; it focuses the running window instead.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main_window_inner(app);
+        }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState {

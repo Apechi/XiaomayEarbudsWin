@@ -117,7 +117,8 @@ impl Message {
         buf
     }
 
-    /// Parse a single framed message from raw bytes (must include header + trailer).
+    /// Parse exactly one frame: header, declared length, trailer. Returns None
+    /// for anything that is not a complete, self-consistent frame.
     pub fn from_bytes(bytes: &[u8]) -> Option<Message> {
         if bytes.len() < 7 || bytes[..3] != MESSAGE_HEADER {
             return None;
@@ -125,7 +126,13 @@ impl Message {
         let msg_type = MessageType::from_code(bytes[3]);
         let opcode_raw = bytes[4];
         let payload_offset = 3 + if msg_type.is_request() { 5 } else { 6 };
-        if bytes.len() < payload_offset + 1 {
+        if bytes.len() < payload_offset + 1 || bytes[bytes.len() - 1] != MESSAGE_TRAILER {
+            return None;
+        }
+        // payload_len counts the seq byte (plus the response pad), so the
+        // whole frame is always 8 bytes longer than the declared value.
+        let declared = u16::from_be_bytes([bytes[5], bytes[6]]) as usize;
+        if declared + 8 != bytes.len() {
             return None;
         }
         let sequence = bytes[payload_offset - 1];
@@ -138,24 +145,80 @@ impl Message {
             payload,
         })
     }
+}
 
-    /// One notification can piggyback several framed messages; split on headers.
-    pub fn split_piggybacked(input: &[u8]) -> Vec<Message> {
-        let mut starts: Vec<usize> = Vec::new();
-        if input.len() > 3 {
-            for i in 0..=(input.len() - 3) {
-                if input[i..i + 3] == MESSAGE_HEADER {
-                    starts.push(i);
-                }
-            }
-        }
+/// Largest frame accepted by the decoder. Protocol messages are tiny; a larger
+/// declared length means the stream lost sync, so rescan instead of buffering.
+const MAX_FRAME_LEN: usize = 4096;
+
+/// Incremental stream parser.
+///
+/// RFCOMM delivers a byte stream: a frame may arrive split across reads,
+/// several frames may arrive in one read, and a payload may legitimately
+/// contain the header bytes. Frames are therefore delimited by the declared
+/// length (always `payload_len + 8` bytes), not by scanning for headers; the
+/// header scan is only used to resync after garbage or a bad length.
+#[derive(Debug, Default)]
+pub struct FrameDecoder {
+    buffer: Vec<u8>,
+}
+
+impl FrameDecoder {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Append a chunk read from the socket and return every frame completed by
+    /// it. A trailing partial frame stays buffered for the next call.
+    pub fn push(&mut self, chunk: &[u8]) -> Vec<Message> {
+        self.buffer.extend_from_slice(chunk);
         let mut messages = Vec::new();
-        for (n, &start) in starts.iter().enumerate() {
-            let end = if n + 1 < starts.len() { starts[n + 1] } else { input.len() };
-            if let Some(m) = Message::from_bytes(&input[start..end]) {
-                messages.push(m);
+
+        loop {
+            let Some(start) = self
+                .buffer
+                .windows(MESSAGE_HEADER.len())
+                .position(|w| w == MESSAGE_HEADER.as_slice())
+            else {
+                // No header here; keep only a possible partial header tail.
+                let keep = self.buffer.len().min(MESSAGE_HEADER.len() - 1);
+                let drop_len = self.buffer.len() - keep;
+                self.buffer.drain(..drop_len);
+                break;
+            };
+            if start > 0 {
+                self.buffer.drain(..start);
             }
+            if self.buffer.len() < 7 {
+                break; // type/opcode/length not here yet
+            }
+
+            let msg_type = MessageType::from_code(self.buffer[3]);
+            let declared = u16::from_be_bytes([self.buffer[5], self.buffer[6]]) as usize;
+            let min_declared = if msg_type.is_request() { 1 } else { 2 };
+
+            if declared < min_declared || declared + 8 > MAX_FRAME_LEN {
+                // Implausible length: this header is not the start of a frame.
+                self.buffer.drain(..MESSAGE_HEADER.len());
+                continue;
+            }
+
+            let total = declared + 8;
+            if self.buffer.len() < total {
+                break; // wait for the rest of the frame
+            }
+            if self.buffer[total - 1] != MESSAGE_TRAILER {
+                // The declared length does not land on a trailer: resync from
+                // the next header so a bad length cannot wedge the stream.
+                self.buffer.drain(..MESSAGE_HEADER.len());
+                continue;
+            }
+            if let Some(message) = Message::from_bytes(&self.buffer[..total]) {
+                messages.push(message);
+            }
+            self.buffer.drain(..total);
         }
+
         messages
     }
 }
@@ -182,5 +245,107 @@ mod tests {
         let parsed = Message::from_bytes(&bytes).unwrap();
         assert_eq!(parsed.msg_type, MessageType::Response);
         assert_eq!(parsed.payload, vec![0x01]);
+    }
+
+    #[test]
+    fn rejects_truncated_frames() {
+        let m = Message::new(MessageType::PhoneRequest, Opcode::Anc, 7, vec![0x02, 0x04, 0x01]);
+        let bytes = m.encode();
+        for cut in 0..bytes.len() {
+            assert!(
+                Message::from_bytes(&bytes[..cut]).is_none(),
+                "a {cut}-byte prefix parsed as a frame"
+            );
+        }
+        let mut bad_trailer = bytes.clone();
+        *bad_trailer.last_mut().unwrap() = 0x00;
+        assert!(Message::from_bytes(&bad_trailer).is_none());
+        let mut bad_length = bytes.clone();
+        bad_length[6] = bad_length[6].wrapping_add(1);
+        assert!(Message::from_bytes(&bad_length).is_none());
+    }
+
+    #[test]
+    fn decoder_reassembles_split_frames() {
+        let m = Message::new(
+            MessageType::Response,
+            Opcode::GetDeviceInfo,
+            9,
+            vec![0xAA, 0xBB],
+        );
+        let bytes = m.encode();
+        let (head, tail) = bytes.split_at(4);
+
+        let mut decoder = FrameDecoder::new();
+        assert!(decoder.push(head).is_empty());
+        let parsed = decoder.push(tail);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].sequence, 9);
+        assert_eq!(parsed[0].payload, vec![0xAA, 0xBB]);
+    }
+
+    #[test]
+    fn decoder_handles_byte_at_a_time_delivery() {
+        let m = Message::new(
+            MessageType::PhoneRequest,
+            Opcode::AuthChallenge,
+            5,
+            (0..17u8).collect(),
+        );
+        let bytes = m.encode();
+        let mut decoder = FrameDecoder::new();
+        let mut parsed = Vec::new();
+        for byte in &bytes {
+            parsed.extend(decoder.push(std::slice::from_ref(byte)));
+        }
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].payload, m.payload);
+    }
+
+    #[test]
+    fn decoder_keeps_payloads_that_contain_the_header() {
+        let a = Message::new(
+            MessageType::PhoneRequest,
+            Opcode::SetConfig,
+            2,
+            vec![0xFE, 0xDC, 0xBA, 0x00, 0xEF],
+        );
+        let b = Message::new(
+            MessageType::EarbudsNotify,
+            Opcode::NotifyConfig,
+            3,
+            vec![0x42, 0xFE, 0xDC, 0xBA, 0x7F],
+        );
+        let mut stream = a.encode();
+        stream.extend_from_slice(&b.encode());
+
+        let parsed = FrameDecoder::new().push(&stream);
+        assert_eq!(parsed.len(), 2, "frames: {parsed:?}");
+        assert_eq!(parsed[0].payload, a.payload);
+        assert_eq!(parsed[1].payload, b.payload);
+    }
+
+    #[test]
+    fn decoder_emits_back_to_back_frames() {
+        let a = Message::new(MessageType::PhoneRequest, Opcode::Anc, 1, vec![0x01]);
+        let b = Message::new(MessageType::EarbudsNotify, Opcode::ReportStatus, 2, vec![]);
+        let mut stream = a.encode();
+        stream.extend_from_slice(&b.encode());
+
+        let parsed = FrameDecoder::new().push(&stream);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].opcode, Opcode::Anc);
+        assert_eq!(parsed[1].opcode, Opcode::ReportStatus);
+    }
+
+    #[test]
+    fn decoder_resyncs_past_garbage() {
+        let frame = Message::new(MessageType::Response, Opcode::NotifyConfig, 4, vec![]).encode();
+        let mut stream = vec![0x00, 0xFF, 0x42];
+        stream.extend_from_slice(&frame);
+
+        let parsed = FrameDecoder::new().push(&stream);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].sequence, 4);
     }
 }

@@ -2,7 +2,6 @@
 
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
 
 use serde::Serialize;
 
@@ -44,7 +43,6 @@ pub struct ConnectionManager {
 
 struct Inner {
     cmd_tx: Option<Sender<SessionCommand>>,
-    thread: Option<JoinHandle<()>>,
     address: Option<u64>,
     /// Bumped on every connect; event pumps from older sessions ignore state.
     generation: u64,
@@ -56,7 +54,6 @@ impl ConnectionManager {
         ConnectionManager {
             inner: Arc::new(Mutex::new(Inner {
                 cmd_tx: None,
-                thread: None,
                 address: None,
                 generation: 0,
                 conn: ConnState::default(),
@@ -96,6 +93,11 @@ impl ConnectionManager {
         if inner.cmd_tx.is_some() && inner.address == Some(address) {
             return Ok(false);
         }
+
+        // A new session supersedes the current one: clear the previous
+        // device's state now so pollers never observe it as connected while
+        // this session is still starting.
+        inner.conn = ConnState::default();
 
         // Connecting to a different device: tear down the current session.
         if let Some(tx) = inner.cmd_tx.take() {
@@ -161,15 +163,13 @@ impl ConnectionManager {
                     break;
                 }
             }
-            // Make sure the session thread is joined-ish; it exits on its own.
-            let _ = handle;
-            // Note: `handle` moved here; session thread terminates when its
-            // channel closes or the socket errors out.
+            // The session thread emits its terminal event just before it
+            // returns, so joining here is immediate.
+            let _ = handle.join();
         });
 
         inner.cmd_tx = Some(cmd_tx);
         inner.address = Some(address);
-        inner.thread = None; // managed by pump; avoid storing non-Send handle
         Ok(true)
     }
 

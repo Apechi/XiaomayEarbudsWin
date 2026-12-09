@@ -81,6 +81,9 @@ let appVersion = "";
 let updateBannerDismissed = false;
 let updateChecking = false;
 let updateInstalling = false;
+// Whether the dashboard currently claims a live connection; lets the poll
+// settle the UI when a `disconnected` event was missed.
+let uiConnected = false;
 
 function renderIcons() {
   createIcons({
@@ -553,12 +556,14 @@ function renderState(state: DeviceState) {
 }
 
 function setConnected(model: string | null, subtitle = "Connected") {
+  uiConnected = true;
   currentModel = model;
   setHeader(model ?? "Xiaomi Earbuds", subtitle);
   setView(true);
 }
 
 function setDisconnected() {
+  uiConnected = false;
   currentAnc = null;
   currentFirmware = null;
   currentModel = null;
@@ -663,6 +668,10 @@ async function refreshState() {
       renderState(s.state);
     } else if (s.connected) {
       setConnected(s.model, "Connecting…");
+    } else if (uiConnected) {
+      // A `disconnected` event was missed (e.g. the webview reloaded); let the
+      // poll settle the UI back to the picker instead of showing stale data.
+      setDisconnected();
     }
   } catch {
     /* ignore */

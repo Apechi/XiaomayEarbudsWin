@@ -367,7 +367,8 @@ impl Protocol {
     /// Decode a NOTIFY_CONFIG payload (async ANC/strength notify).
     pub fn decode_notify_config(payload: &[u8], state: &mut DeviceState) {
         let mut i = 0usize;
-        while i + 1 < payload.len() {
+        // Layout is [len][?][index][data..]; the index byte needs i + 2.
+        while i + 2 < payload.len() {
             let len = payload[i] as usize;
             let index = payload[i + 2];
             match index {
@@ -380,6 +381,9 @@ impl Protocol {
 }
 
 fn parse_battery(data: &[u8], state: &mut DeviceState) {
+    if data.len() < 3 {
+        return;
+    }
     // Order: left, right, case. 0xFF = unknown; bit7 = charging.
     let parse = |v: u8| -> (Option<u8>, bool) {
         if v == 0xFF {
@@ -459,5 +463,38 @@ mod tests {
         let payload = [0x06, 0x00, 0x02, 0x01, 0x09, 0x0A];
         Protocol::decode_config(&payload, &mut st);
         assert_eq!(st.gestures, Some([1, 2, 9, 10, 5, 6, 0, 8]));
+    }
+
+    #[test]
+    fn malformed_payloads_do_not_panic() {
+        let mut st = DeviceState::default();
+        // NOTIFY_CONFIG layout is [len][?][index..]; a 2-byte TLV has no
+        // index byte and used to index past the end of the payload.
+        Protocol::decode_notify_config(&[0x01, 0x00], &mut st);
+        Protocol::decode_notify_config(&[], &mut st);
+        Protocol::decode_notify_config(&[0xFF], &mut st);
+        Protocol::decode_notify_config(&[0x00], &mut st);
+
+        // Deterministic pseudo-random payloads through every decoder.
+        let mut seed = 0x1234_5678u32;
+        for len in 0..64usize {
+            let mut payload = Vec::with_capacity(len);
+            for _ in 0..len {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                payload.push((seed >> 24) as u8);
+            }
+            Protocol::decode_device_info(&payload, &mut st);
+            Protocol::decode_device_update(&payload, &mut st);
+            Protocol::decode_run_info(&payload, &mut st);
+            Protocol::decode_config(&payload, &mut st);
+            Protocol::decode_notify_config(&payload, &mut st);
+        }
+    }
+
+    #[test]
+    fn notify_config_reads_mode_when_present() {
+        let mut st = DeviceState::default();
+        Protocol::decode_notify_config(&[0x04, 0x00, 0x0B, 0x02, 0x03], &mut st);
+        assert_eq!(st.anc_mode, Some(0x02));
     }
 }

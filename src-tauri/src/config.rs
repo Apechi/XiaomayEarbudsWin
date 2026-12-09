@@ -11,9 +11,18 @@ pub struct LastDevice {
     pub name: String,
 }
 
+fn base_dir() -> PathBuf {
+    std::env::var("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("."))
+}
+
 pub fn config_path() -> PathBuf {
-    let base = std::env::var("APPDATA").unwrap_or_else(|_| ".".to_string());
-    PathBuf::from(base).join("xiaomibuds-desktop.json")
+    base_dir().join("xiaomibuds-desktop.json")
+}
+
+pub fn crash_log_path() -> PathBuf {
+    base_dir().join("xiaomibuds-desktop-crash.log")
 }
 
 pub fn load_last_device() -> Option<LastDevice> {
@@ -22,7 +31,14 @@ pub fn load_last_device() -> Option<LastDevice> {
 }
 
 pub fn save_last_device(device: &LastDevice) {
-    if let Ok(text) = serde_json::to_string_pretty(device) {
-        let _ = fs::write(config_path(), text);
+    let Ok(text) = serde_json::to_string_pretty(device) else {
+        return;
+    };
+    // Write-then-rename so a crash mid-write cannot leave a corrupt config
+    // (which would silently lose auto-reconnect).
+    let path = config_path();
+    let tmp = path.with_extension("json.tmp");
+    if fs::write(&tmp, text).is_ok() && fs::rename(&tmp, &path).is_err() {
+        let _ = fs::remove_file(&tmp);
     }
 }
