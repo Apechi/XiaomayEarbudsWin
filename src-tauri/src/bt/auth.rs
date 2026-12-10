@@ -55,9 +55,11 @@ impl SaferPlus {
         }
 
         let mut log_tab = [128u8; 256];
-        for i in 1..256u32 {
+        for i in 0..256u32 {
             let exp = pow_mod(45, i as u128, 257) as usize;
-            if exp != 256 {
+            if exp == 256 {
+                log_tab[0] = to_byte(i as u128);
+            } else {
                 log_tab[exp] = to_byte(i as u128);
             }
         }
@@ -183,6 +185,19 @@ pub fn compute_challenge_response(challenge: &[u8; BLOCK_SIZE]) -> [u8; BLOCK_SI
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exp_and_log_tables_are_bijective() {
+        let sp = SaferPlus::new();
+        assert_eq!(sp.exp_tab[0], 1);
+        assert_eq!(sp.log_tab[1], 0);
+        assert_eq!(sp.exp_tab[128], 0);
+        assert_eq!(sp.log_tab[0], 128);
+        for x in 0..=255u8 {
+            assert_eq!(sp.exp_tab[sp.log_tab[x as usize] as usize], x);
+            assert_eq!(sp.log_tab[sp.exp_tab[x as usize] as usize], x);
+        }
+    }
 
     #[test]
     fn response_is_deterministic() {

@@ -4,7 +4,9 @@ use serde::Serialize;
 use windows::core::{Error, GUID, HRESULT, Result};
 
 use windows::Devices::Bluetooth::Rfcomm::RfcommDeviceService;
-use windows::Devices::Bluetooth::{BluetoothCacheMode, BluetoothDevice};
+use windows::Devices::Bluetooth::{
+    BluetoothCacheMode, BluetoothConnectionStatus, BluetoothDevice,
+};
 use windows::Devices::Enumeration::{
     DeviceInformationCustomPairing, DevicePairingKinds, DevicePairingRequestedEventArgs,
 };
@@ -222,6 +224,7 @@ pub fn pair_and_connect_audio(address: u64) -> std::result::Result<(), String> {
     )
     .map_err(|e| format!("BluetoothDevice lookup failed: {e}"))?;
 
+    let mut newly_paired = false;
     if let Ok(dev_info) = device.DeviceInformation() {
         if let Ok(pairing) = dev_info.Pairing() {
             let is_paired = pairing.IsPaired().unwrap_or(false);
@@ -255,44 +258,62 @@ pub fn pair_and_connect_audio(address: u64) -> std::result::Result<(), String> {
                     let _ = custom.RemovePairingRequested(token);
                     let status = res.Status().map(|s| s.0).unwrap_or(-1);
                     logger::log("pair", format!("Custom PairAsync status={status}"));
+                    newly_paired = status == 0;
                 }
             }
         }
     }
 
-    // 2. Enable A2DP Audio Sink & HFP services via Win32 BluetoothSetServiceState.
-    unsafe {
-        let mut radio = HANDLE::default();
-        let radio_params = BLUETOOTH_FIND_RADIO_PARAMS {
-            dwSize: std::mem::size_of::<BLUETOOTH_FIND_RADIO_PARAMS>() as u32,
-        };
-        if let Ok(radio_find) = BluetoothFindFirstRadio(&radio_params, &mut radio) {
-            if !radio_find.is_invalid() {
-                let mut info = BLUETOOTH_DEVICE_INFO {
-                    dwSize: std::mem::size_of::<BLUETOOTH_DEVICE_INFO>() as u32,
-                    ..Default::default()
+    // 2. Only invoke BluetoothSetServiceState when newly paired AND Windows has not already
+    // auto-connected the audio profiles — calling it on an already-connected/paired device
+    // restarts the A2DP driver and causes a spurious disconnect/reconnect chime.
+    if newly_paired {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let already_connected = device
+            .ConnectionStatus()
+            .map(|s| s == BluetoothConnectionStatus::Connected)
+            .unwrap_or(false);
+        if !already_connected {
+            unsafe {
+                let mut radio = HANDLE::default();
+                let radio_params = BLUETOOTH_FIND_RADIO_PARAMS {
+                    dwSize: std::mem::size_of::<BLUETOOTH_FIND_RADIO_PARAMS>() as u32,
                 };
-                info.Address.Anonymous.ullLong = address;
-                let a2dp_rc = BluetoothSetServiceState(
-                    Some(radio),
-                    &info,
-                    &A2DP_SINK_UUID,
-                    BLUETOOTH_SERVICE_ENABLE,
-                );
-                let hfp_rc = BluetoothSetServiceState(
-                    Some(radio),
-                    &info,
-                    &HFP_UUID,
-                    BLUETOOTH_SERVICE_ENABLE,
-                );
-                logger::log(
-                    "audio",
-                    format!(
-                        "BluetoothSetServiceState addr={address:012X} a2dp={a2dp_rc} hfp={hfp_rc}"
-                    ),
-                );
-                let _ = BluetoothFindRadioClose(radio_find);
+                if let Ok(radio_find) = BluetoothFindFirstRadio(&radio_params, &mut radio) {
+                    if !radio_find.is_invalid() {
+                        let mut info = BLUETOOTH_DEVICE_INFO {
+                            dwSize: std::mem::size_of::<BLUETOOTH_DEVICE_INFO>() as u32,
+                            ..Default::default()
+                        };
+                        info.Address.Anonymous.ullLong = address;
+                        let a2dp_rc = BluetoothSetServiceState(
+                            Some(radio),
+                            &info,
+                            &A2DP_SINK_UUID,
+                            BLUETOOTH_SERVICE_ENABLE,
+                        );
+                        let hfp_rc = BluetoothSetServiceState(
+                            Some(radio),
+                            &info,
+                            &HFP_UUID,
+                            BLUETOOTH_SERVICE_ENABLE,
+                        );
+                        let _ = CloseHandle(radio);
+                        logger::log(
+                            "audio",
+                            format!(
+                                "BluetoothSetServiceState addr={address:012X} a2dp={a2dp_rc} hfp={hfp_rc}"
+                            ),
+                        );
+                        let _ = BluetoothFindRadioClose(radio_find);
+                    }
+                }
             }
+        } else {
+            logger::log(
+                "audio",
+                format!("Skipping BluetoothSetServiceState for {address:012X}: already connected after pairing"),
+            );
         }
     }
 

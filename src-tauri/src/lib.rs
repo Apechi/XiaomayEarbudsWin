@@ -29,6 +29,7 @@ pub struct AppState {
     pub connected_device_addr: Mutex<Option<u64>>,
     pub manual_disconnect_addr: Mutex<Option<u64>>,
     pub manual_disconnect_off_ticks: Mutex<u32>,
+    pub connecting_in_progress: AtomicBool,
     pub popup_shown_for_session: AtomicBool,
     pub popup_pinned: AtomicBool,
     pub popup_seq: AtomicU64,
@@ -369,6 +370,15 @@ fn connect_buds(
     name: String,
     is_xiaomi: Option<bool>,
 ) -> Result<(), String> {
+    struct ConnectingGuard<'a>(&'a AtomicBool);
+    impl Drop for ConnectingGuard<'_> {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::SeqCst);
+        }
+    }
+    state.connecting_in_progress.store(true, Ordering::SeqCst);
+    let _guard = ConnectingGuard(&state.connecting_in_progress);
+
     if let Ok(mut manual) = state.manual_disconnect_addr.lock() {
         *manual = None;
     }
@@ -834,7 +844,8 @@ fn start_auto_connect_watcher(app: AppHandle) {
     loop {
         let st = app.state::<AppState>();
         let enabled = st.config.lock().map(|c| c.auto_connect).unwrap_or(true);
-        if enabled && !st.manager.is_active() {
+        let manual_busy = st.connecting_in_progress.load(Ordering::SeqCst);
+        if enabled && !manual_busy && !st.manager.is_active() {
             if let Ok(devices) = st.manager.scan() {
                 if let Ok(mut manual) = st.manual_disconnect_addr.lock() {
                     if let Some(addr) = *manual {
@@ -1059,6 +1070,7 @@ pub fn run() {
             connected_device_addr: Mutex::new(None),
             manual_disconnect_addr: Mutex::new(None),
             manual_disconnect_off_ticks: Mutex::new(0),
+            connecting_in_progress: AtomicBool::new(false),
             popup_shown_for_session: AtomicBool::new(false),
             popup_pinned: AtomicBool::new(false),
             popup_seq: AtomicU64::new(0),

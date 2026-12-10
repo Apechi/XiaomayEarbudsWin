@@ -396,11 +396,22 @@ fn process_message(
                 // Buds accepted our AUTH_CONFIRM.
                 *phone_authed = true;
             } else {
-                // Buds sent EARBUDS_REQUEST AUTH_CONFIRM -> ACK it; mutual auth complete!
+                // Buds sent EARBUDS_REQUEST AUTH_CONFIRM -> check result byte (0x00 = pass).
+                let status = msg.payload.get(1).copied().unwrap_or(0);
                 send(
                     writer,
                     &proto.encode_auth_confirm_response(msg.sequence).encode(),
                 )?;
+                if status != 0 {
+                    crate::logger::log(
+                        "proto",
+                        format!("Earbuds rejected auth confirm with status=0x{status:02X}"),
+                    );
+                    return Err(Error::new(
+                        HRESULT(-5),
+                        format!("earbuds rejected authentication (status=0x{status:02X})"),
+                    ));
+                }
                 *buds_authed = true;
             }
         }
