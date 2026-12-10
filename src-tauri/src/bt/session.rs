@@ -242,12 +242,18 @@ fn handle_commands(
     true
 }
 
-/// Whether an AUTH_CONFIRM completes authentication. The buds' final message
-/// is an EARBUDS_REQUEST asking us to confirm; a RESPONSE is only its ACK of
-/// our AUTH_CONFIRM and must not complete auth before we answered the buds'
-/// challenge (some firmware ends the handshake with that ACK instead).
-fn auth_confirm_completes(msg_type: MessageType, answered_peer_challenge: bool) -> bool {
-    msg_type != MessageType::Response || answered_peer_challenge
+/// Result byte the buds put in their final AUTH_CONFIRM request payload.
+/// Missing/short payloads are treated as 0 so firmware that omits it still
+/// completes the handshake.
+fn auth_confirm_status(payload: &[u8]) -> u8 {
+    payload.get(1).copied().unwrap_or(0)
+}
+
+/// Whether the buds' AUTH_CONFIRM ACK completes authentication. Some firmware
+/// ends the handshake with that ACK, so it counts only once we answered the
+/// buds' challenge; an early ACK must not complete auth.
+fn auth_ack_completes(answered_peer_challenge: bool) -> bool {
+    answered_peer_challenge
 }
 
 /// Returns true when the message completes authentication.
@@ -280,11 +286,22 @@ fn process_message(
             }
         }
         Opcode::AuthConfirm => {
-            if msg.msg_type != MessageType::Response {
-                // Final mutual confirmation requested by the buds.
+            if msg.msg_type == MessageType::Response {
+                authenticated = auth_ack_completes(*answered_peer_challenge);
+            } else {
+                // Final mutual confirmation requested by the buds. Payload[1]
+                // is their result byte (0x00 = pass); ACK either way, then abort
+                // on a rejection instead of proceeding as if auth succeeded.
+                let status = auth_confirm_status(&msg.payload);
                 send(writer, &proto.encode_auth_confirm_response(msg.sequence).encode())?;
+                if status != 0 {
+                    return Err(Error::new(
+                        HRESULT(-5),
+                        format!("earbuds rejected authentication (status=0x{status:02X})"),
+                    ));
+                }
+                authenticated = true;
             }
-            authenticated = auth_confirm_completes(msg.msg_type, *answered_peer_challenge);
         }
         Opcode::GetDeviceInfo => {
             Protocol::decode_device_info(&msg.payload, state);
@@ -328,13 +345,17 @@ mod tests {
     #[test]
     fn early_auth_ack_does_not_complete() {
         // Buds ACK our AUTH_CONFIRM before sending their own challenge.
-        assert!(!auth_confirm_completes(MessageType::Response, false));
+        assert!(!auth_ack_completes(false));
         // Same ACK after we answered the buds' challenge is a valid finish.
-        assert!(auth_confirm_completes(MessageType::Response, true));
+        assert!(auth_ack_completes(true));
     }
 
     #[test]
-    fn buds_confirm_request_always_completes() {
-        assert!(auth_confirm_completes(MessageType::EarbudsRequest, false));
+    fn auth_confirm_status_reads_payload_byte_one() {
+        assert_eq!(auth_confirm_status(&[0x01, 0x00]), 0);
+        assert_eq!(auth_confirm_status(&[0x01, 0x02]), 0x02);
+        // Firmware that sends no result byte must not be failed.
+        assert_eq!(auth_confirm_status(&[0x01]), 0);
+        assert_eq!(auth_confirm_status(&[]), 0);
     }
 }
