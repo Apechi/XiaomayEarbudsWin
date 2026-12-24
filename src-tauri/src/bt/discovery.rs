@@ -123,7 +123,7 @@ pub fn connect_rfcomm(address: u64) -> Result<StreamSocket> {
     loop {
         match connect_rfcomm_once(address) {
             Ok(s) => return Ok(s),
-            Err(e) if e.code().0 == ADDR_IN_USE && attempt < 6 => {
+            Err(e) if e.code().0 == ADDR_IN_USE && attempt < 12 => {
                 attempt += 1;
                 std::thread::sleep(std::time::Duration::from_millis(300));
             }

@@ -7,7 +7,7 @@
 // multiplexes between incoming chunks and control commands with recv_timeout.
 
 use std::sync::mpsc::{Receiver, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows::core::{Error, HRESULT, Result};
 use windows::Storage::Streams::{ByteOrder, DataReader, DataWriter, InputStreamOptions};
@@ -37,6 +37,102 @@ pub enum SessionCommand {
 }
 
 const LOOP_TICK: Duration = Duration::from_millis(250);
+/// Whole auth handshake budget. Redmi Buds 6 Play can take several seconds
+/// before its auth handler answers the first challenge.
+const AUTH_TOTAL: Duration = Duration::from_secs(25);
+/// Re-send the unanswered challenge with the same sequence: the buds may have
+/// accepted the RFCOMM link before their auth handler was awake.
+const AUTH_CHALLENGE_RETRY: Duration = Duration::from_secs(2);
+const AUTH_CONFIRM_RETRY: Duration = Duration::from_secs(5);
+
+/// The socket is closed on every exit path (including auth timeout) so the
+/// reader thread's pending LoadAsync is released and the RFCOMM channel is
+/// freed immediately; otherwise the next connect fails with
+/// WSAEADDRINUSE (0x80072740).
+struct CloseOnDrop<'a>(&'a windows::Networking::Sockets::StreamSocket);
+
+impl Drop for CloseOnDrop<'_> {
+    fn drop(&mut self) {
+        let _ = self.0.Close();
+    }
+}
+
+struct PendingRequest {
+    frame: Vec<u8>,
+    interval: Duration,
+    next_retry: Instant,
+}
+
+/// Tracks the one phone request that is still waiting for the buds to answer.
+struct AuthFlow {
+    deadline: Instant,
+    pending: Option<PendingRequest>,
+    answered_peer_challenge: bool,
+    confirm_sent: bool,
+    saw_challenge_answer: bool,
+    rx_bytes: usize,
+    frames_seen: usize,
+}
+
+impl AuthFlow {
+    fn start(frame: Vec<u8>, now: Instant) -> Self {
+        AuthFlow {
+            deadline: now + AUTH_TOTAL,
+            pending: Some(PendingRequest {
+                frame,
+                interval: AUTH_CHALLENGE_RETRY,
+                next_retry: now + AUTH_CHALLENGE_RETRY,
+            }),
+            answered_peer_challenge: false,
+            confirm_sent: false,
+            saw_challenge_answer: false,
+            rx_bytes: 0,
+            frames_seen: 0,
+        }
+    }
+
+    fn await_response(&mut self, frame: Vec<u8>, interval: Duration, now: Instant) {
+        self.pending = Some(PendingRequest {
+            frame,
+            interval,
+            next_retry: now + interval,
+        });
+    }
+
+    fn clear_pending(&mut self) {
+        self.pending = None;
+    }
+
+    /// Frame to re-send when the pending request is still unanswered.
+    fn retry_frame(&mut self, now: Instant) -> Option<&[u8]> {
+        let pending = self.pending.as_mut()?;
+        if now < pending.next_retry {
+            return None;
+        }
+        pending.next_retry = now + pending.interval;
+        Some(&pending.frame)
+    }
+
+    fn timeout_reason(&self) -> String {
+        if self.answered_peer_challenge {
+            "authentication timed out (waiting for earbuds confirmation)".into()
+        } else if self.saw_challenge_answer {
+            "authentication timed out (waiting for earbuds challenge)".into()
+        } else if self.rx_bytes == 0 {
+            "authentication timed out (no reply from earbuds)".into()
+        } else if self.frames_seen == 0 {
+            format!(
+                "authentication timed out ({} bytes received, no valid frame)",
+                self.rx_bytes
+            )
+        } else {
+            format!(
+                "authentication timed out ({} frame(s) received, no challenge answer)",
+                self.frames_seen
+            )
+        }
+    }
+}
 
 pub fn run_session(
     address: u64,
@@ -57,6 +153,7 @@ fn run_session_inner(
     event_tx: &Sender<SessionEvent>,
 ) -> Result<()> {
     let socket = connect_rfcomm(address)?;
+    let _close_socket = CloseOnDrop(&socket);
 
     let output = socket.OutputStream()?;
     let writer = DataWriter::CreateDataWriter(&output)?;
@@ -111,27 +208,31 @@ fn run_session_inner(
     // One decoder for the whole session: frames can straddle read boundaries.
     let mut frames = FrameDecoder::new();
 
-    send(&writer, &proto.encode_start_authentication().encode())?;
+    let start_frame = proto.encode_start_authentication().encode();
+    send(&writer, &start_frame)?;
+    let mut auth = AuthFlow::start(start_frame, Instant::now());
 
     let mut authenticated = false;
-    let mut answered_peer_challenge = false;
-    let mut auth_deadline = 0u32; // ticks of LOOP_TICK; 8s ≈ 32 ticks
     while !authenticated {
-        auth_deadline += 1;
-        if auth_deadline > 32 {
-            return Err(Error::new(HRESULT(-2), "authentication timed out"));
-        }
         if !handle_commands(cmd_rx, &mut proto, &writer, event_tx) {
             return Ok(());
         }
+        let now = Instant::now();
+        if now >= auth.deadline {
+            return Err(Error::new(HRESULT(-2), auth.timeout_reason()));
+        }
+        if let Some(frame) = auth.retry_frame(now) {
+            send(&writer, frame)?;
+        }
         match chunk_rx.recv_timeout(LOOP_TICK) {
             Ok(Ok(bytes)) => {
+                auth.rx_bytes += bytes.len();
                 for msg in frames.push(&bytes) {
                     if process_message(
                         msg,
                         &mut proto,
                         &mut state,
-                        &mut answered_peer_challenge,
+                        &mut auth,
                         &writer,
                         event_tx,
                     )? {
@@ -169,7 +270,7 @@ fn run_session_inner(
                         msg,
                         &mut proto,
                         &mut state,
-                        &mut answered_peer_challenge,
+                        &mut auth,
                         &writer,
                         event_tx,
                     )?;
@@ -181,7 +282,6 @@ fn run_session_inner(
         }
     }
 
-    socket.Close()?;
     Ok(())
 }
 
@@ -261,19 +361,28 @@ fn process_message(
     msg: Message,
     proto: &mut Protocol,
     state: &mut DeviceState,
-    answered_peer_challenge: &mut bool,
+    auth: &mut AuthFlow,
     writer: &DataWriter,
     event_tx: &Sender<SessionEvent>,
 ) -> Result<bool> {
     let mut authenticated = false;
+    auth.frames_seen += 1;
     match msg.opcode {
         Opcode::AuthChallenge => {
             if msg.msg_type == MessageType::Response {
-                // Buds confirmed our challenge -> send AUTH_CONFIRM.
-                send(writer, &proto.encode_auth_confirm().encode())?;
+                // Buds answered our challenge -> send AUTH_CONFIRM once.
+                if !auth.confirm_sent {
+                    auth.clear_pending();
+                    auth.saw_challenge_answer = true;
+                    auth.confirm_sent = true;
+                    let frame = proto.encode_auth_confirm().encode();
+                    send(writer, &frame)?;
+                    auth.await_response(frame, AUTH_CONFIRM_RETRY, Instant::now());
+                }
             } else {
                 // Buds challenge us -> compute response (payload: 0x01 + challenge).
                 if msg.payload.len() >= 17 {
+                    auth.clear_pending();
                     let mut challenge = [0u8; 16];
                     challenge.copy_from_slice(&msg.payload[1..17]);
                     let seq = msg.sequence;
@@ -281,19 +390,21 @@ fn process_message(
                         writer,
                         &proto.encode_challenge_response(&challenge, seq).encode(),
                     )?;
-                    *answered_peer_challenge = true;
+                    auth.answered_peer_challenge = true;
                 }
             }
         }
         Opcode::AuthConfirm => {
             if msg.msg_type == MessageType::Response {
-                authenticated = auth_ack_completes(*answered_peer_challenge);
+                auth.clear_pending();
+                authenticated = auth_ack_completes(auth.answered_peer_challenge);
             } else {
                 // Final mutual confirmation requested by the buds. Payload[1]
                 // is their result byte (0x00 = pass); ACK either way, then abort
                 // on a rejection instead of proceeding as if auth succeeded.
                 let status = auth_confirm_status(&msg.payload);
                 send(writer, &proto.encode_auth_confirm_response(msg.sequence).encode())?;
+                auth.clear_pending();
                 if status != 0 {
                     return Err(Error::new(
                         HRESULT(-5),
@@ -357,5 +468,17 @@ mod tests {
         // Firmware that sends no result byte must not be failed.
         assert_eq!(auth_confirm_status(&[0x01]), 0);
         assert_eq!(auth_confirm_status(&[]), 0);
+    }
+
+    #[test]
+    fn pending_challenge_retries_until_answered() {
+        let now = Instant::now();
+        let mut auth = AuthFlow::start(vec![0xFE, 0xDC, 0xBA], now);
+        assert!(auth.retry_frame(now).is_none());
+        let due = now + AUTH_CHALLENGE_RETRY;
+        assert_eq!(auth.retry_frame(due), Some(&[0xFE, 0xDC, 0xBA][..]));
+        assert!(auth.retry_frame(due).is_none());
+        auth.clear_pending();
+        assert!(auth.retry_frame(due + AUTH_TOTAL).is_none());
     }
 }
