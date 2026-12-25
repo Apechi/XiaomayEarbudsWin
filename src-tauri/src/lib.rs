@@ -5,6 +5,7 @@ mod manager;
 mod volume;
 
 use manager::{ConnectionManager, ConnState};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{
@@ -16,6 +17,8 @@ use tauri::{
 /// Tray-click toggling vs. focus-loss auto-hide race: remember when the
 /// popup hid itself so the same click does not immediately reopen it.
 static LAST_POPUP_HIDE: Mutex<Option<Instant>> = Mutex::new(None);
+/// Active UI language flag for tray menu & tooltip localization.
+static IS_ZH: AtomicBool = AtomicBool::new(false);
 
 use bt::protocol::AncMode;
 
@@ -226,17 +229,98 @@ fn toggle_popup(app: &AppHandle, cursor: PhysicalPosition<f64>) {
     let _ = popup.set_focus();
 }
 
-/// Keep the tray tooltip showing live battery: "L 69% | R 20% | Case 50%".
+fn build_tray_menu(app: &AppHandle, is_zh: bool) -> tauri::Result<Menu<tauri::Wry>> {
+    let show_label = if is_zh {
+        "显示 Xiaomi Earbuds"
+    } else {
+        "Show Xiaomi Earbuds"
+    };
+    let quit_label = if is_zh { "退出" } else { "Quit" };
+    let show = MenuItem::with_id(app, "show", show_label, true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", quit_label, true, None::<&str>)?;
+    Menu::with_items(app, &[&show, &quit])
+}
+
+fn format_tray_tooltip(state: &ConnState, is_zh: bool) -> String {
+    if !state.connected && !state.authenticated {
+        return if is_zh {
+            "Xiaomi Earbuds\n未连接".to_string()
+        } else {
+            "Xiaomi Earbuds\nNot connected".to_string()
+        };
+    }
+    let fmt = |v: Option<u8>, ch: bool| -> String {
+        match v {
+            Some(p) => {
+                if ch {
+                    if is_zh {
+                        format!("{p}% (充电中)")
+                    } else {
+                        format!("{p}% (charging)")
+                    }
+                } else {
+                    format!("{p}%")
+                }
+            }
+            None => "-".to_string(),
+        }
+    };
+    let b = &state.state.battery;
+    if is_zh {
+        format!(
+            "Xiaomi Earbuds\n左 {} | 右 {} | 充电盒 {}",
+            fmt(b.left, b.left_charging),
+            fmt(b.right, b.right_charging),
+            fmt(b.case, b.case_charging)
+        )
+    } else {
+        format!(
+            "Xiaomi Earbuds\nL {} | R {} | Case {}",
+            fmt(b.left, b.left_charging),
+            fmt(b.right, b.right_charging),
+            fmt(b.case, b.case_charging)
+        )
+    }
+}
+
+#[tauri::command]
+fn set_language(app: AppHandle, state: State<AppState>, lang: String) -> Result<(), String> {
+    let is_zh = lang.to_lowercase().starts_with("zh");
+    IS_ZH.store(is_zh, Ordering::Relaxed);
+
+    if let Some(tray) = app.tray_by_id("main-tray") {
+        let menu = build_tray_menu(&app, is_zh).map_err(|e| e.to_string())?;
+        let _ = tray.set_menu(Some(menu));
+        let tooltip = format_tray_tooltip(&state.manager.state(), is_zh);
+        let _ = tray.set_tooltip(Some(tooltip.as_str()));
+    }
+    if let Some(popup) = app.get_webview_window("popup") {
+        let title = if is_zh {
+            "Xiaomi Earbuds 快捷控制"
+        } else {
+            "Xiaomi Earbuds Quick Controls"
+        };
+        let _ = popup.set_title(title);
+    }
+    Ok(())
+}
+
+/// Keep the tray tooltip showing live battery.
 fn update_tray_battery(app: &AppHandle, event: &bt::session::SessionEvent) {
     use bt::session::SessionEvent;
 
+    let is_zh = IS_ZH.load(Ordering::Relaxed);
     let tooltip = match event {
         SessionEvent::StateUpdated { state } => {
             let fmt = |v: Option<u8>, ch: bool| -> String {
                 match v {
                     Some(p) => {
                         if ch {
-                            format!("{p}% (charging)")
+                            if is_zh {
+                                format!("{p}% (充电中)")
+                            } else {
+                                format!("{p}% (charging)")
+                            }
                         } else {
                             format!("{p}%")
                         }
@@ -245,14 +329,29 @@ fn update_tray_battery(app: &AppHandle, event: &bt::session::SessionEvent) {
                 }
             };
             let b = &state.battery;
-            format!(
-                "Xiaomi Earbuds\nL {} | R {} | Case {}",
-                fmt(b.left, b.left_charging),
-                fmt(b.right, b.right_charging),
-                fmt(b.case, b.case_charging)
-            )
+            if is_zh {
+                format!(
+                    "Xiaomi Earbuds\n左 {} | 右 {} | 充电盒 {}",
+                    fmt(b.left, b.left_charging),
+                    fmt(b.right, b.right_charging),
+                    fmt(b.case, b.case_charging)
+                )
+            } else {
+                format!(
+                    "Xiaomi Earbuds\nL {} | R {} | Case {}",
+                    fmt(b.left, b.left_charging),
+                    fmt(b.right, b.right_charging),
+                    fmt(b.case, b.case_charging)
+                )
+            }
         }
-        SessionEvent::Disconnected { .. } => "Xiaomi Earbuds\nNot connected".to_string(),
+        SessionEvent::Disconnected { .. } => {
+            if is_zh {
+                "Xiaomi Earbuds\n未连接".to_string()
+            } else {
+                "Xiaomi Earbuds\nNot connected".to_string()
+            }
+        }
         _ => return,
     };
     if let Some(tray) = app.tray_by_id("main-tray") {
@@ -276,9 +375,8 @@ fn auto_reconnect(app: AppHandle) {
 }
 
 fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
-    let show = MenuItem::with_id(app, "show", "Show Xiaomi Earbuds", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &quit])?;
+    let is_zh = IS_ZH.load(Ordering::Relaxed);
+    let menu = build_tray_menu(app, is_zh)?;
 
     TrayIconBuilder::with_id("main-tray")
         .icon(app.default_window_icon().unwrap().clone())
@@ -401,7 +499,8 @@ pub fn run() {
             set_muted,
             app_version,
             show_main_window,
-            hide_popup
+            hide_popup,
+            set_language
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
