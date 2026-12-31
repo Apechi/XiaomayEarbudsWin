@@ -114,6 +114,9 @@ Product imagery is used for identification purposes only; see credits below.
 - [**Hona-Cao**](https://github.com/Hona-Cao) — Windows Bluetooth radio disconnect
   (`IOCTL_BTH_DISCONNECT_DEVICE`) and the A2DP/HFP one-shot reconnect path, from
   [#3](https://github.com/Apechi/XiaomayEarbudsWin/pull/3)
+- [**LunaSakurakouji-byte**](https://github.com/LunaSakurakouji-byte) — Simplified Chinese
+  and English localization (UI, quick controls and tray), from
+  [#5](https://github.com/Apechi/XiaomayEarbudsWin/pull/5)
 - [**Lucide**](https://lucide.dev) — UI icons
 - [**Tauri**](https://tauri.app) — app framework
 - Buds product image courtesy of [LMT e-shop](https://www.mmedia.lv/), used for device
