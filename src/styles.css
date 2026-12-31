@@ -1085,6 +1085,10 @@ body {
   vertical-align: 1px;
 }
 
+html[lang="zh-CN"] .effect-tile.unsupported .effect-name::after {
+  content: "耳机不支持";
+}
+
 /* ========================= Empty state =========================== */
 .picker-empty {
   text-align: center;
@@ -1294,4 +1298,41 @@ body {
   to {
     transform: rotate(360deg);
   }
+}
+
+/* ==================== Bottom-left settings FAB =================== */
+.app {
+  padding-bottom: 72px;
+}
+
+.settings-fab {
+  position: fixed;
+  left: 20px;
+  bottom: 20px;
+  z-index: 20;
+  box-shadow: 0 2px 8px rgba(16, 24, 40, 0.08);
+}
+
+.settings-modal-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 4px;
+}
+
+.settings-modal-label {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.settings-modal-desc {
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 2px;
+}
+
+.settings-select {
+  flex: 0 0 auto;
+  min-width: 140px;
 }

@@ -10,6 +10,7 @@ import {
   VolumeX,
   X,
 } from "lucide";
+import { initI18n, t } from "./i18n";
 
 interface DeviceState {
   battery: {
@@ -94,10 +95,10 @@ function renderConn(next: ConnState | null) {
   const authenticated = next?.authenticated === true;
   $("popup-device").textContent = next?.model ?? "Xiaomi Earbuds";
   $("popup-status").textContent = authenticated
-    ? "Connected"
+    ? t("status.connected")
     : next?.connected
-      ? "Connecting…"
-      : "Not connected";
+      ? t("status.connecting")
+      : t("status.notConnected");
   $("status-dot").classList.toggle("on", authenticated);
 
   const battery = next?.state.battery;
@@ -155,6 +156,9 @@ async function refreshAutostart() {
 }
 
 window.addEventListener("DOMContentLoaded", () => {
+  initI18n(() => {
+    renderConn(conn);
+  });
   renderIcons();
 
   $("popup-close").addEventListener("click", () => {

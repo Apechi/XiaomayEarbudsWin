@@ -31,7 +31,15 @@ import {
   SlidersHorizontal,
   RefreshCw,
   Download,
+  Settings,
 } from "lucide";
+import {
+  getLocalePreference,
+  initI18n,
+  setLocalePreference,
+  t,
+  type LocalePreference,
+} from "./i18n";
 
 interface DiscoveredBuds {
   name: string;
@@ -75,12 +83,17 @@ const $ = <T extends HTMLElement>(id: string): T =>
 let currentAnc: number | null = null;
 let currentFirmware: string | null = null;
 let currentModel: string | null = null;
+let currentEqPreset: number | null = null;
+let currentGestures: number[] | null = null;
+let uiConnecting = false;
 let scanning = false;
 let pendingUpdate: Update | null = null;
 let appVersion = "";
 let updateBannerDismissed = false;
 let updateChecking = false;
 let updateInstalling = false;
+let lastUpdateStatusMode: "idle" | "checking" | "available" | "upToDate" | "checkFailed" | "failed" | "launching" | "downloading" | "installing" = "idle";
+let lastUpdatePct = 0;
 // Whether the dashboard currently claims a live connection; lets the poll
 // settle the UI when a `disconnected` event was missed.
 let uiConnected = false;
@@ -116,6 +129,7 @@ function renderIcons() {
       SlidersHorizontal,
       RefreshCw,
       Download,
+      Settings,
     },
   });
 }
@@ -193,14 +207,11 @@ function buildEqBands() {
   updateEqPreview();
 }
 
-const EQ_PRESET_NAMES: Record<number, string> = {
-  21: "Balanced",
-  6: "Treble",
-  5: "Bass",
-  1: "Voice",
-  7: "Volume",
-  10: "Custom",
-};
+function eqPresetName(preset: number): string {
+  const key = `eq.preset.${preset}`;
+  const translated = t(key);
+  return translated === key ? t("eq.code", { code: preset }) : translated;
+}
 
 function updateEqPreview() {
   const line = $("eq-preview-line");
@@ -223,8 +234,8 @@ function setEqStateFact(preset: number | null) {
   if (!el) return;
   el.textContent =
     preset === null
-      ? "Preset: —"
-      : `Preset: ${EQ_PRESET_NAMES[preset] ?? `code ${preset}`}`;
+      ? t("eq.factPresetEmpty")
+      : t("eq.factPreset", { name: eqPresetName(preset) });
 }
 
 async function sendEqCurve() {
@@ -243,6 +254,7 @@ async function sendEqCurve() {
 }
 
 function setEqChip(preset: number | null) {
+  currentEqPreset = preset;
   document.querySelectorAll<HTMLButtonElement>(".chip").forEach((chip) => {
     chip.classList.toggle(
       "active",
@@ -334,8 +346,8 @@ function renderBattery(
 }
 
 function renderHeroStatus() {
-  let status = "Connected";
-  if (currentFirmware) status += ` · v${currentFirmware}`;
+  let status = uiConnecting ? t("status.connecting") : t("status.connected");
+  if (!uiConnecting && currentFirmware) status += ` · v${currentFirmware}`;
   $("hero-status").textContent = status;
 }
 
@@ -352,41 +364,47 @@ const G_SINGLE = 4,
 const G_NOT_SET = 0xff;
 
 // Action values for the Buds 8 family.
-const TAP_ACTIONS: [number, string][] = [
-  [8, "None"],
-  [1, "Play / pause"],
-  [2, "Previous track"],
-  [3, "Next track"],
-  [4, "Volume up"],
-  [5, "Volume down"],
-];
-const LONG_ACTIONS: [number, string][] = [
-  [8, "None"],
-  [6, "Noise control"],
-  [0, "Voice assistant"],
-];
+const TAP_ACTION_IDS = [8, 1, 2, 3, 4, 5];
+const LONG_ACTION_IDS = [8, 6, 0];
+
+function actionIdsFor(interaction: number): number[] {
+  return interaction === G_LONG ? LONG_ACTION_IDS : TAP_ACTION_IDS;
+}
+
+function gestureActionLabel(code: number): string {
+  return t(`gestures.act.${code}`);
+}
 
 function fillGestureSelects() {
   document.querySelectorAll<HTMLSelectElement>(".gesture-select").forEach((sel) => {
-    const interaction = Number(sel.closest<HTMLElement>(".gesture-tile")!.dataset.interaction);
-    const actions = interaction === G_LONG ? LONG_ACTIONS : TAP_ACTIONS;
-    sel.innerHTML = actions
-      .map(([v, n]) => `<option value="${v}">${n}</option>`)
+    const tile = sel.closest<HTMLElement>(".gesture-tile");
+    if (!tile) return;
+    const interaction = Number(tile.dataset.interaction);
+    const ids = actionIdsFor(interaction);
+    const prevValue = sel.value;
+    sel.innerHTML = ids
+      .map((v) => `<option value="${v}">${gestureActionLabel(v)}</option>`)
       .join("");
-    sel.addEventListener("change", async () => {
-      const value = Number(sel.value);
-      // Display-only placeholder for an unset/unknown device code.
-      if (!actions.some(([v]) => v === value)) return;
-      try {
-        await invoke("set_gesture", {
-          interaction,
-          left: sel.dataset.side === "left",
-          value,
-        });
-      } catch (e) {
-        showError(String(e));
-      }
-    });
+    if (prevValue !== "") {
+      setGestureSelect(sel, interaction, Number(prevValue));
+    }
+    if (!sel.dataset.wired) {
+      sel.dataset.wired = "1";
+      sel.addEventListener("change", async () => {
+        const value = Number(sel.value);
+        // Display-only placeholder for an unset/unknown device code.
+        if (!ids.includes(value)) return;
+        try {
+          await invoke("set_gesture", {
+            interaction,
+            left: sel.dataset.side === "left",
+            value,
+          });
+        } catch (e) {
+          showError(String(e));
+        }
+      });
+    }
   });
 }
 
@@ -395,19 +413,22 @@ function setGestureSelect(
   interaction: number,
   value: number,
 ) {
-  const actions = interaction === G_LONG ? LONG_ACTIONS : TAP_ACTIONS;
+  const ids = actionIdsFor(interaction);
   // Assigning a value with no matching <option> clears a <select> (it renders
   // blank). Keep device-reported codes the UI does not offer as a disabled
   // display-only option so a GET_CONFIG reply cannot blank the control.
   sel
     .querySelectorAll<HTMLOptionElement>("option[data-device-only]")
     .forEach((o) => o.remove());
-  if (!actions.some(([v]) => v === value)) {
+  if (!ids.includes(value)) {
     const opt = document.createElement("option");
     opt.dataset.deviceOnly = "1";
     opt.disabled = true;
     opt.value = String(value);
-    opt.textContent = value === G_NOT_SET ? "Not set" : `Unknown (${value})`;
+    opt.textContent =
+      value === G_NOT_SET
+        ? t("gestures.notSet")
+        : t("gestures.unknown", { code: value });
     sel.appendChild(opt);
   }
   sel.value = String(value);
@@ -415,6 +436,7 @@ function setGestureSelect(
 
 function renderGestures(g: number[] | null) {
   if (!g || g.length !== 8) return;
+  currentGestures = g;
   // single L/R, double L/R, triple L/R, long L/R
   const map: Record<number, number[]> = {
     [G_SINGLE]: [g[0], g[1]],
@@ -423,7 +445,9 @@ function renderGestures(g: number[] | null) {
     [G_LONG]: [g[6], g[7]],
   };
   document.querySelectorAll<HTMLSelectElement>(".gesture-select").forEach((sel) => {
-    const interaction = Number(sel.closest<HTMLElement>(".gesture-tile")!.dataset.interaction);
+    const tile = sel.closest<HTMLElement>(".gesture-tile");
+    if (!tile) return;
+    const interaction = Number(tile.dataset.interaction);
     const pair = map[interaction];
     if (pair) {
       setGestureSelect(
@@ -555,19 +579,25 @@ function renderState(state: DeviceState) {
   renderEffects(state);
 }
 
-function setConnected(model: string | null, subtitle = "Connected") {
+function setConnected(model: string | null, connecting = false) {
   uiConnected = true;
+  uiConnecting = connecting;
   currentModel = model;
-  setHeader(model ?? "Xiaomi Earbuds", subtitle);
+  setHeader(
+    model ?? t("app.title"),
+    connecting ? t("status.connecting") : t("status.connected"),
+  );
   setView(true);
 }
 
 function setDisconnected() {
   uiConnected = false;
+  uiConnecting = false;
   currentAnc = null;
   currentFirmware = null;
   currentModel = null;
-  setHeader("Xiaomi Earbuds", "Manage your earphones");
+  currentGestures = null;
+  setHeader(t("app.title"), t("app.subtitle"));
   setView(false);
 }
 
@@ -582,6 +612,86 @@ function closePicker() {
   $("picker-overlay").classList.add("hidden");
 }
 
+function openSettings() {
+  const sel = $("language-select") as HTMLSelectElement;
+  sel.value = getLocalePreference();
+  $("settings-overlay").classList.remove("hidden");
+}
+
+function closeSettings() {
+  $("settings-overlay").classList.add("hidden");
+}
+
+function renderUpdateStatus() {
+  const button = $("update-download") as HTMLButtonElement;
+  switch (lastUpdateStatusMode) {
+    case "checking":
+      setUpdateStatus(t("update.checking"));
+      break;
+    case "available":
+      if (pendingUpdate) {
+        setUpdateStatus(
+          t("update.availableVer", { version: pendingUpdate.version }),
+        );
+      }
+      if (!updateInstalling) button.textContent = t("action.install");
+      break;
+    case "upToDate":
+      setUpdateStatus(t("update.upToDate", { version: appVersion }));
+      break;
+    case "checkFailed":
+      setUpdateStatus(
+        pendingUpdate
+          ? t("update.availableVer", { version: pendingUpdate.version })
+          : t("update.checkFailed"),
+      );
+      break;
+    case "failed":
+      setUpdateStatus(t("update.failed"));
+      button.textContent = t("action.install");
+      break;
+    case "launching":
+      setUpdateStatus(t("update.launching"));
+      break;
+    case "downloading":
+      button.textContent =
+        lastUpdatePct > 0
+          ? t("update.downloadingPct", { pct: lastUpdatePct })
+          : t("update.downloading");
+      setUpdateStatus(
+        lastUpdatePct > 0
+          ? t("update.downloadingUpdatePct", { pct: lastUpdatePct })
+          : t("update.downloadingUpdate"),
+      );
+      break;
+    case "installing":
+      button.textContent = t("update.installing");
+      setUpdateStatus(t("update.installingUpdate"));
+      break;
+    default:
+      if (appVersion) setUpdateStatus(`v${appVersion}`);
+      break;
+  }
+}
+
+function rerenderLocale() {
+  if (uiConnected) {
+    setHeader(
+      currentModel ?? t("app.title"),
+      uiConnecting ? t("status.connecting") : t("status.connected"),
+    );
+    renderHeroStatus();
+  } else {
+    setHeader(t("app.title"), t("app.subtitle"));
+  }
+  setEqStateFact(currentEqPreset);
+  fillGestureSelects();
+  if (currentGestures) {
+    renderGestures(currentGestures);
+  }
+  renderUpdateStatus();
+}
+
 async function scan() {
   if (scanning) return;
   scanning = true;
@@ -592,14 +702,14 @@ async function scan() {
   const list = $("device-list");
   list.innerHTML = `
     <div class="picker-hint">
-      <i data-lucide="loader-circle" class="spin"></i> Scanning…
+      <i data-lucide="loader-circle" class="spin"></i> ${t("status.scanning")}
     </div>`;
   renderIcons();
 
   try {
     const devices: DiscoveredBuds[] = await invoke("scan_buds");
     if (devices.length === 0) {
-      list.innerHTML = `<div class="picker-hint">No buds found — wake them up and try again</div>`;
+      list.innerHTML = `<div class="picker-hint">${t("status.noBuds")}</div>`;
     } else {
       list.innerHTML = "";
       for (const d of devices) {
@@ -619,12 +729,12 @@ async function scan() {
         titleDiv.textContent = d.name;
         const subDiv = document.createElement("div");
         subDiv.className = "device-sub";
-        subDiv.textContent = `${d.model ?? "Unknown model"}${d.connected ? " · connected" : ""}`;
+        subDiv.textContent = `${d.model ?? t("status.unknownModel")}${d.connected ? ` · ${t("status.connectedLower")}` : ""}`;
         nameBox.append(titleDiv, subDiv);
 
         const connectBtn = document.createElement("button");
         connectBtn.className = "connect-btn";
-        connectBtn.textContent = "Connect";
+        connectBtn.textContent = t("action.connect");
 
         item.append(iconSpan, nameBox, connectBtn);
         connectBtn.addEventListener("click", async (e) => {
@@ -632,15 +742,17 @@ async function scan() {
           b.disabled = true;
           b.textContent = "…";
           showError(null);
-          setHeader(d.name, "Connecting…");
+          uiConnecting = true;
+          setHeader(d.name, t("status.connecting"));
           try {
             await invoke("connect_buds", { address: d.address, name: d.name });
             closePicker();
             void refreshState();
           } catch (err) {
             showError(String(err));
+            uiConnecting = false;
             b.disabled = false;
-            b.textContent = "Connect";
+            b.textContent = t("action.connect");
           }
         });
         list.appendChild(item);
@@ -648,7 +760,7 @@ async function scan() {
       renderIcons();
     }
   } catch (e) {
-    list.innerHTML = `<div class="picker-hint">Scan failed: ${String(e)}</div>`;
+    list.innerHTML = `<div class="picker-hint">${t("status.scanFailed", { error: String(e) })}</div>`;
   } finally {
     btn.disabled = false;
     scanning = false;
@@ -664,10 +776,10 @@ async function refreshState() {
       state: DeviceState;
     }>("connection_state");
     if (s.authenticated) {
-      setConnected(s.model);
+      setConnected(s.model, false);
       renderState(s.state);
     } else if (s.connected) {
-      setConnected(s.model, "Connecting…");
+      setConnected(s.model, true);
     } else if (uiConnected) {
       // A `disconnected` event was missed (e.g. the webview reloaded); let the
       // poll settle the UI back to the picker instead of showing stale data.
@@ -695,9 +807,11 @@ async function installUpdate() {
   if (!pendingUpdate || updateInstalling) return;
   const update = pendingUpdate;
   updateInstalling = true;
+  lastUpdatePct = 0;
+  lastUpdateStatusMode = "downloading";
   const button = $("update-download") as HTMLButtonElement;
   button.disabled = true;
-  button.textContent = "Downloading…";
+  renderUpdateStatus();
   let total = 0;
   let downloaded = 0;
 
@@ -705,29 +819,29 @@ async function installUpdate() {
     await update.downloadAndInstall((event) => {
       if (event.event === "Started") {
         total = event.data.contentLength ?? 0;
-        button.textContent = total > 0 ? "Downloading… 0%" : "Downloading…";
-        setUpdateStatus(
-          total > 0 ? "Downloading update… 0%" : "Downloading update…",
-        );
+        lastUpdatePct = 0;
+        lastUpdateStatusMode = "downloading";
+        renderUpdateStatus();
       } else if (event.event === "Progress") {
         downloaded += event.data.chunkLength;
         if (total > 0) {
-          const pct = Math.min(100, Math.round((downloaded / total) * 100));
-          button.textContent = `Downloading… ${pct}%`;
-          setUpdateStatus(`Downloading update… ${pct}%`);
+          lastUpdatePct = Math.min(100, Math.round((downloaded / total) * 100));
+          lastUpdateStatusMode = "downloading";
+          renderUpdateStatus();
         }
       } else {
-        button.textContent = "Installing…";
-        setUpdateStatus("Installing update…");
+        lastUpdateStatusMode = "installing";
+        renderUpdateStatus();
       }
     });
     // On Windows the installer exits and relaunches the app.
-    setUpdateStatus("Launching installer…");
+    lastUpdateStatusMode = "launching";
+    renderUpdateStatus();
   } catch (e) {
     updateInstalling = false;
     button.disabled = false;
-    button.textContent = "Install";
-    setUpdateStatus("Update failed");
+    lastUpdateStatusMode = "failed";
+    renderUpdateStatus();
     showError(String(e));
   }
 }
@@ -737,31 +851,30 @@ async function checkForUpdate(manual: boolean) {
   updateChecking = true;
   if (manual) {
     updateBannerDismissed = false;
-    setUpdateStatus("Checking…");
+    lastUpdateStatusMode = "checking";
+    renderUpdateStatus();
   }
   try {
     const update = await check({ timeout: 10_000 });
     pendingUpdate = update;
     if (update) {
-      setUpdateStatus(`v${update.version} available`);
+      lastUpdateStatusMode = "available";
       const button = $("update-download") as HTMLButtonElement;
       button.disabled = false;
-      button.textContent = "Install";
+      renderUpdateStatus();
       if (!updateBannerDismissed) {
         $("update-banner-version").textContent = `v${update.version}`;
         $("update-banner").classList.remove("hidden");
       }
     } else {
-      setUpdateStatus(`v${appVersion} · Up to date`);
+      lastUpdateStatusMode = "upToDate";
+      renderUpdateStatus();
       $("update-banner").classList.add("hidden");
     }
   } catch {
     if (manual) {
-      setUpdateStatus(
-        pendingUpdate
-          ? `v${pendingUpdate.version} available`
-          : "Could not check for updates",
-      );
+      lastUpdateStatusMode = "checkFailed";
+      renderUpdateStatus();
     }
   } finally {
     updateChecking = false;
@@ -771,7 +884,8 @@ async function checkForUpdate(manual: boolean) {
 async function initUpdateCheck() {
   try {
     appVersion = await invoke<string>("app_version");
-    setUpdateStatus(`v${appVersion}`);
+    lastUpdateStatusMode = "idle";
+    renderUpdateStatus();
   } catch {
     /* older builds may not expose the version command */
   }
@@ -779,14 +893,28 @@ async function initUpdateCheck() {
 }
 
 window.addEventListener("DOMContentLoaded", () => {
+  initI18n(() => {
+    rerenderLocale();
+  });
   renderIcons();
 
   $("scan-btn").addEventListener("click", openPicker);
   $("empty-scan-btn").addEventListener("click", openPicker);
   $("picker-close").addEventListener("click", closePicker);
   document
-    .querySelector(".overlay-backdrop")
+    .querySelector("#picker-overlay .overlay-backdrop")
     ?.addEventListener("click", closePicker);
+
+  $("settings-btn").addEventListener("click", openSettings);
+  $("settings-close").addEventListener("click", closeSettings);
+  document
+    .querySelector("#settings-overlay .overlay-backdrop")
+    ?.addEventListener("click", closeSettings);
+  $("language-select").addEventListener("change", (event) => {
+    const value = (event.currentTarget as HTMLSelectElement)
+      .value as LocalePreference;
+    setLocalePreference(value);
+  });
 
   // Page navigation.
   document.querySelectorAll<HTMLButtonElement>(".nav-eq").forEach((btn) => {
@@ -869,12 +997,13 @@ window.addEventListener("DOMContentLoaded", () => {
     const e = ev.payload;
     switch (e.event) {
       case "connected":
-        $("hero-status").textContent = "Connecting…";
+        uiConnecting = true;
+        renderHeroStatus();
         break;
       case "authenticated":
         // State (model/firmware/battery) arrives via state_updated right after.
-        setConnected(currentModel);
-        $("hero-status").textContent = "Connected";
+        setConnected(currentModel, false);
+        renderHeroStatus();
         break;
       case "state_updated":
         if (e.state) renderState(e.state);
@@ -882,7 +1011,7 @@ window.addEventListener("DOMContentLoaded", () => {
       case "disconnected":
         setDisconnected();
         if (e.reason && e.reason !== "requested" && e.reason !== "closed") {
-          showError(`Disconnected: ${e.reason}`);
+          showError(t("status.disconnected", { reason: e.reason }));
         }
         break;
     }
