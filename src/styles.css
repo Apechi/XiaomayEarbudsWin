@@ -1089,6 +1089,10 @@ html[lang="zh-CN"] .effect-tile.unsupported .effect-name::after {
   content: "耳机不支持";
 }
 
+html[lang="id"] .effect-tile.unsupported .effect-name::after {
+  content: "Tidak didukung earbud";
+}
+
 /* ========================= Empty state =========================== */
 .picker-empty {
   text-align: center;

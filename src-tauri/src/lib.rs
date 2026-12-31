@@ -5,7 +5,7 @@ mod manager;
 mod volume;
 
 use manager::{ConnectionManager, ConnState};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{
@@ -17,8 +17,48 @@ use tauri::{
 /// Tray-click toggling vs. focus-loss auto-hide race: remember when the
 /// popup hid itself so the same click does not immediately reopen it.
 static LAST_POPUP_HIDE: Mutex<Option<Instant>> = Mutex::new(None);
-/// Active UI language flag for tray menu & tooltip localization.
-static IS_ZH: AtomicBool = AtomicBool::new(false);
+/// Active UI language for tray menu, tooltip and popup title localization.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UiLang {
+    En,
+    Zh,
+    Id,
+}
+
+impl UiLang {
+    fn from_code(code: &str) -> Self {
+        let code = code.to_ascii_lowercase();
+        if code.starts_with("zh") {
+            UiLang::Zh
+        } else if code == "id" || code.starts_with("id-") {
+            UiLang::Id
+        } else {
+            UiLang::En
+        }
+    }
+
+    fn code(self) -> u8 {
+        match self {
+            UiLang::En => 0,
+            UiLang::Zh => 1,
+            UiLang::Id => 2,
+        }
+    }
+
+    fn from_code_u8(code: u8) -> Self {
+        match code {
+            1 => UiLang::Zh,
+            2 => UiLang::Id,
+            _ => UiLang::En,
+        }
+    }
+}
+
+static UI_LANG: AtomicU8 = AtomicU8::new(0);
+
+fn current_lang() -> UiLang {
+    UiLang::from_code_u8(UI_LANG.load(Ordering::Relaxed))
+}
 
 use bt::protocol::AncMode;
 
@@ -229,34 +269,47 @@ fn toggle_popup(app: &AppHandle, cursor: PhysicalPosition<f64>) {
     let _ = popup.set_focus();
 }
 
-fn build_tray_menu(app: &AppHandle, is_zh: bool) -> tauri::Result<Menu<tauri::Wry>> {
-    let show_label = if is_zh {
-        "显示 Xiaomi Earbuds"
-    } else {
-        "Show Xiaomi Earbuds"
+fn build_tray_menu(app: &AppHandle, lang: UiLang) -> tauri::Result<Menu<tauri::Wry>> {
+    let show_label = match lang {
+        UiLang::Zh => "显示 Xiaomi Earbuds",
+        UiLang::Id => "Tampilkan Xiaomi Earbuds",
+        UiLang::En => "Show Xiaomi Earbuds",
     };
-    let quit_label = if is_zh { "退出" } else { "Quit" };
+    let quit_label = match lang {
+        UiLang::Zh => "退出",
+        UiLang::Id => "Keluar",
+        UiLang::En => "Quit",
+    };
     let show = MenuItem::with_id(app, "show", show_label, true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", quit_label, true, None::<&str>)?;
     Menu::with_items(app, &[&show, &quit])
 }
 
-fn format_tray_tooltip(state: &ConnState, is_zh: bool) -> String {
+fn not_connected_tooltip(lang: UiLang) -> String {
+    let status = match lang {
+        UiLang::Zh => "未连接",
+        UiLang::Id => "Tidak terhubung",
+        UiLang::En => "Not connected",
+    };
+    format!("Xiaomi Earbuds\n{status}")
+}
+
+fn format_tray_tooltip(state: &ConnState, lang: UiLang) -> String {
     if !state.connected && !state.authenticated {
-        return if is_zh {
-            "Xiaomi Earbuds\n未连接".to_string()
-        } else {
-            "Xiaomi Earbuds\nNot connected".to_string()
-        };
+        return not_connected_tooltip(lang);
     }
+    format_battery_tooltip(&state.state.battery, lang)
+}
+
+fn format_battery_tooltip(b: &bt::protocol::BatteryState, lang: UiLang) -> String {
     let fmt = |v: Option<u8>, ch: bool| -> String {
         match v {
             Some(p) => {
                 if ch {
-                    if is_zh {
-                        format!("{p}% (充电中)")
-                    } else {
-                        format!("{p}% (charging)")
+                    match lang {
+                        UiLang::Zh => format!("{p}% (充电中)"),
+                        UiLang::Id => format!("{p}% (mengisi daya)"),
+                        UiLang::En => format!("{p}% (charging)"),
                     }
                 } else {
                     format!("{p}%")
@@ -265,40 +318,35 @@ fn format_tray_tooltip(state: &ConnState, is_zh: bool) -> String {
             None => "-".to_string(),
         }
     };
-    let b = &state.state.battery;
-    if is_zh {
-        format!(
-            "Xiaomi Earbuds\n左 {} | 右 {} | 充电盒 {}",
-            fmt(b.left, b.left_charging),
-            fmt(b.right, b.right_charging),
-            fmt(b.case, b.case_charging)
-        )
-    } else {
-        format!(
-            "Xiaomi Earbuds\nL {} | R {} | Case {}",
-            fmt(b.left, b.left_charging),
-            fmt(b.right, b.right_charging),
-            fmt(b.case, b.case_charging)
-        )
-    }
+    let (left, right, case) = match lang {
+        UiLang::Zh => ("左", "右", "充电盒"),
+        UiLang::Id => ("Kiri", "Kanan", "Case"),
+        UiLang::En => ("L", "R", "Case"),
+    };
+    format!(
+        "Xiaomi Earbuds\n{left} {} | {right} {} | {case} {}",
+        fmt(b.left, b.left_charging),
+        fmt(b.right, b.right_charging),
+        fmt(b.case, b.case_charging)
+    )
 }
 
 #[tauri::command]
 fn set_language(app: AppHandle, state: State<AppState>, lang: String) -> Result<(), String> {
-    let is_zh = lang.to_lowercase().starts_with("zh");
-    IS_ZH.store(is_zh, Ordering::Relaxed);
+    let lang = UiLang::from_code(&lang);
+    UI_LANG.store(lang.code(), Ordering::Relaxed);
 
     if let Some(tray) = app.tray_by_id("main-tray") {
-        let menu = build_tray_menu(&app, is_zh).map_err(|e| e.to_string())?;
+        let menu = build_tray_menu(&app, lang).map_err(|e| e.to_string())?;
         let _ = tray.set_menu(Some(menu));
-        let tooltip = format_tray_tooltip(&state.manager.state(), is_zh);
+        let tooltip = format_tray_tooltip(&state.manager.state(), lang);
         let _ = tray.set_tooltip(Some(tooltip.as_str()));
     }
     if let Some(popup) = app.get_webview_window("popup") {
-        let title = if is_zh {
-            "Xiaomi Earbuds 快捷控制"
-        } else {
-            "Xiaomi Earbuds Quick Controls"
+        let title = match lang {
+            UiLang::Zh => "Xiaomi Earbuds 快捷控制",
+            UiLang::Id => "Kontrol Cepat Xiaomi Earbuds",
+            UiLang::En => "Xiaomi Earbuds Quick Controls",
         };
         let _ = popup.set_title(title);
     }
@@ -309,49 +357,12 @@ fn set_language(app: AppHandle, state: State<AppState>, lang: String) -> Result<
 fn update_tray_battery(app: &AppHandle, event: &bt::session::SessionEvent) {
     use bt::session::SessionEvent;
 
-    let is_zh = IS_ZH.load(Ordering::Relaxed);
+    let lang = current_lang();
     let tooltip = match event {
         SessionEvent::StateUpdated { state } => {
-            let fmt = |v: Option<u8>, ch: bool| -> String {
-                match v {
-                    Some(p) => {
-                        if ch {
-                            if is_zh {
-                                format!("{p}% (充电中)")
-                            } else {
-                                format!("{p}% (charging)")
-                            }
-                        } else {
-                            format!("{p}%")
-                        }
-                    }
-                    None => "-".to_string(),
-                }
-            };
-            let b = &state.battery;
-            if is_zh {
-                format!(
-                    "Xiaomi Earbuds\n左 {} | 右 {} | 充电盒 {}",
-                    fmt(b.left, b.left_charging),
-                    fmt(b.right, b.right_charging),
-                    fmt(b.case, b.case_charging)
-                )
-            } else {
-                format!(
-                    "Xiaomi Earbuds\nL {} | R {} | Case {}",
-                    fmt(b.left, b.left_charging),
-                    fmt(b.right, b.right_charging),
-                    fmt(b.case, b.case_charging)
-                )
-            }
+            format_battery_tooltip(&state.battery, lang)
         }
-        SessionEvent::Disconnected { .. } => {
-            if is_zh {
-                "Xiaomi Earbuds\n未连接".to_string()
-            } else {
-                "Xiaomi Earbuds\nNot connected".to_string()
-            }
-        }
+        SessionEvent::Disconnected { .. } => not_connected_tooltip(lang),
         _ => return,
     };
     if let Some(tray) = app.tray_by_id("main-tray") {
@@ -375,12 +386,13 @@ fn auto_reconnect(app: AppHandle) {
 }
 
 fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
-    let is_zh = IS_ZH.load(Ordering::Relaxed);
-    let menu = build_tray_menu(app, is_zh)?;
+    let lang = current_lang();
+    let menu = build_tray_menu(app, lang)?;
+    let tooltip = format_tray_tooltip(&app.state::<AppState>().manager.state(), lang);
 
     TrayIconBuilder::with_id("main-tray")
         .icon(app.default_window_icon().unwrap().clone())
-        .tooltip("Xiaomi Earbuds Desktop")
+        .tooltip(&tooltip)
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {

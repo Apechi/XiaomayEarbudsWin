@@ -87,7 +87,7 @@ impl ConnectionManager {
         let model = profiles::match_profile(name)
             .map(|p| p.model.to_string())
             .unwrap_or_else(|| name.to_string());
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
 
         // Already connected to this exact device? Nothing to do.
         if inner.cmd_tx.is_some() && inner.address == Some(address) {
@@ -107,7 +107,7 @@ impl ConnectionManager {
             // Give the old session a moment to release the socket.
             drop(inner);
             std::thread::sleep(std::time::Duration::from_millis(400));
-            inner = self.inner.lock().unwrap();
+            inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         }
 
         // A new generation invalidates the previous session's event pump, so a
@@ -174,7 +174,7 @@ impl ConnectionManager {
     }
 
     pub fn set_anc(&self, mode: AncMode) -> Result<(), String> {
-        let inner = self.inner.lock().unwrap();
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         match &inner.cmd_tx {
             Some(tx) => tx.send(SessionCommand::SetAnc(mode)).map_err(|e| e.to_string()),
             None => Err("not connected".into()),
@@ -182,7 +182,7 @@ impl ConnectionManager {
     }
 
     pub fn set_eq_preset(&self, preset: u8) -> Result<(), String> {
-        let inner = self.inner.lock().unwrap();
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         match &inner.cmd_tx {
             Some(tx) => tx
                 .send(SessionCommand::SetEqPreset(preset))
@@ -192,7 +192,7 @@ impl ConnectionManager {
     }
 
     pub fn set_eq_curve(&self, bands: [i8; 10]) -> Result<(), String> {
-        let inner = self.inner.lock().unwrap();
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         match &inner.cmd_tx {
             Some(tx) => tx
                 .send(SessionCommand::SetEqCurve(bands))
@@ -202,7 +202,7 @@ impl ConnectionManager {
     }
 
     pub fn set_gesture(&self, interaction: u8, left: bool, value: u8) -> Result<(), String> {
-        let inner = self.inner.lock().unwrap();
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         match &inner.cmd_tx {
             Some(tx) => tx
                 .send(SessionCommand::SetGesture {
@@ -216,7 +216,7 @@ impl ConnectionManager {
     }
 
     pub fn set_bool_config(&self, config_id: u8, value: bool) -> Result<(), String> {
-        let inner = self.inner.lock().unwrap();
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         match &inner.cmd_tx {
             Some(tx) => tx
                 .send(SessionCommand::SetBoolConfig { config_id, value })
@@ -226,7 +226,7 @@ impl ConnectionManager {
     }
 
     pub fn set_strength(&self, target: u8, mode: u8) -> Result<(), String> {
-        let inner = self.inner.lock().unwrap();
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         match &inner.cmd_tx {
             Some(tx) => tx
                 .send(SessionCommand::SetStrength { target, mode })
@@ -237,11 +237,11 @@ impl ConnectionManager {
 
     /// Address of the session currently owned by the manager, if any.
     pub fn active_address(&self) -> Option<u64> {
-        self.inner.lock().unwrap().address
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).address
     }
 
     pub fn disconnect(&self) -> Result<(), String> {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(tx) = inner.cmd_tx.take() {
             let _ = tx.send(SessionCommand::Disconnect);
         }
@@ -250,6 +250,6 @@ impl ConnectionManager {
     }
 
     pub fn state(&self) -> ConnState {
-        self.inner.lock().unwrap().conn.clone()
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).conn.clone()
     }
 }

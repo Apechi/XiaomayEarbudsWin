@@ -4,7 +4,7 @@
 
 **A Windows desktop companion for Redmi / Xiaomi Buds — battery, noise control & live sync, straight from the desktop.**
 
-[![Release](https://img.shields.io/badge/release-v0.2.0-2f6ff2)](https://github.com/Apechi/XiaomayEarbudsWin/releases)
+[![Release](https://img.shields.io/badge/release-v0.2.1-2f6ff2)](https://github.com/Apechi/XiaomayEarbudsWin/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078d4)](#)
 [![Built with](https://img.shields.io/badge/built%20with-Tauri%202%20%C2%B7%20Rust-ffc131)](#)
 
@@ -34,7 +34,7 @@ and device status in a native desktop window.
 - **Tray quick controls** — left-click the tray icon for live battery, ANC,
   and the Windows master volume; closing the main window keeps the app running
 - **Start with Windows** — optional autostart that launches minimized to the tray
-- **English & Simplified Chinese** — switch language in Settings; applies instantly to the main window, quick controls and system tray
+- **English, Simplified Chinese & Indonesian** — switch language in Settings; applies instantly to the main window, quick controls and system tray
 - **In-app updates** — checks GitHub on launch and on demand, then downloads, installs, and restarts for signed updates
 - **Lightweight** — a single ~8 MB binary, powered by Tauri 2 + Rust
 

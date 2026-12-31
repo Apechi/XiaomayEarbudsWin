@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 
-export type Locale = "en" | "zh-CN";
+export type Locale = "en" | "zh-CN" | "id";
 export type LocalePreference = "system" | Locale;
 
 const STORAGE_KEY = "xiaomi_earbuds_locale";
@@ -56,6 +56,7 @@ export const messages: Record<Locale, Record<string, string>> = {
     "setting.langSystem": "Follow system",
     "setting.langEn": "English",
     "setting.langZh": "简体中文",
+    "setting.langId": "Bahasa Indonesia",
     "setting.settingsFoot": "Language changes apply immediately across all windows and the system tray.",
 
     "update.available": "Update available",
@@ -183,6 +184,7 @@ export const messages: Record<Locale, Record<string, string>> = {
     "setting.langSystem": "跟随系统",
     "setting.langEn": "English",
     "setting.langZh": "简体中文",
+    "setting.langId": "Bahasa Indonesia",
     "setting.settingsFoot": "语言切换会立即应用到所有窗口和系统托盘。",
 
     "update.available": "有可用更新",
@@ -260,6 +262,134 @@ export const messages: Record<Locale, Record<string, string>> = {
 
     "popup.volume": "Windows 音量",
   },
+  id: {
+    "app.title": "Xiaomi Earbuds",
+    "app.popupTitle": "Kontrol Cepat Xiaomi Earbuds",
+    "app.subtitle": "Kelola earbud Anda",
+    "action.addDevice": "Tambah perangkat",
+    "action.close": "Tutup",
+    "action.back": "Kembali",
+    "action.connect": "Hubungkan",
+    "action.connectDevice": "Hubungkan perangkat",
+    "action.disconnect": "Putuskan",
+    "action.install": "Pasang",
+    "action.dismiss": "Abaikan",
+    "action.dismissUpdate": "Abaikan pembaruan",
+    "action.openApp": "Buka aplikasi",
+    "action.openAppTitle": "Buka Xiaomi Earbuds",
+    "action.mute": "Bisukan",
+    "action.settings": "Pengaturan",
+
+    "status.connected": "Terhubung",
+    "status.connectedLower": "terhubung",
+    "status.connecting": "Menghubungkan…",
+    "status.notConnected": "Tidak terhubung",
+    "status.disconnected": "Terputus: {reason}",
+    "status.unknownModel": "Model tidak dikenal",
+    "status.scanning": "Memindai…",
+    "status.noBuds": "Earbud tidak ditemukan — bangunkan earbud lalu coba lagi",
+    "status.scanFailed": "Pemindaian gagal: {error}",
+
+    "battery.aria": "Baterai",
+    "battery.left": "Kiri",
+    "battery.right": "Kanan",
+    "battery.case": "Case",
+
+    "anc.title": "Kontrol kebisingan",
+    "anc.off": "Mati",
+    "anc.on": "Peredam kebisingan",
+    "anc.onShort": "ANC",
+    "anc.transparency": "Transparansi",
+
+    "nav.eq": "Ekualizer",
+    "nav.effects": "Efek audio",
+    "nav.gestures": "Gestur",
+    "setting.autostart": "Mulai bersama Windows",
+    "setting.checkUpdates": "Periksa pembaruan",
+    "setting.language": "Bahasa",
+    "setting.languageDesc": "Pilih bahasa tampilan",
+    "setting.langSystem": "Ikuti sistem",
+    "setting.langEn": "English",
+    "setting.langZh": "简体中文",
+    "setting.langId": "Bahasa Indonesia",
+    "setting.settingsFoot": "Perubahan bahasa langsung diterapkan di semua jendela dan baki sistem.",
+
+    "update.available": "Pembaruan tersedia",
+    "update.availableVer": "v{version} tersedia",
+    "update.checking": "Memeriksa…",
+    "update.upToDate": "v{version} · Terbaru",
+    "update.checkFailed": "Tidak dapat memeriksa pembaruan",
+    "update.downloading": "Mengunduh…",
+    "update.downloadingPct": "Mengunduh… {pct}%",
+    "update.downloadingUpdate": "Mengunduh pembaruan…",
+    "update.downloadingUpdatePct": "Mengunduh pembaruan… {pct}%",
+    "update.installing": "Memasang…",
+    "update.installingUpdate": "Memasang pembaruan…",
+    "update.launching": "Menjalankan pemasang…",
+    "update.failed": "Pembaruan gagal",
+
+    "eq.title": "Ekualizer",
+    "eq.sub": "Pengaturan suara, diterapkan pada earbud",
+    "eq.presets": "Preset",
+    "eq.preset.21": "Seimbang",
+    "eq.preset.6": "Treble",
+    "eq.preset.5": "Bass",
+    "eq.preset.1": "Suara",
+    "eq.preset.7": "Volume",
+    "eq.preset.10": "Kustom",
+    "eq.customCurve": "Kurva kustom",
+    "eq.aboutTitle": "Tentang",
+    "eq.about":
+      "Ekualizer berjalan langsung di earbud — pengaturan berlaku untuk semua yang Anda putar dan langsung tersinkron ke kedua earbud.",
+    "eq.factBands": "10 band, 62 Hz – 16 kHz",
+    "eq.factLive": "Perubahan langsung diterapkan",
+    "eq.factPresetEmpty": "Preset: —",
+    "eq.factPreset": "Preset: {name}",
+    "eq.code": "kode {code}",
+
+    "gestures.title": "Gestur",
+    "gestures.sub": "Aksi setiap ketukan pada tiap earbud",
+    "gestures.single": "Ketuk sekali",
+    "gestures.double": "Ketuk dua kali",
+    "gestures.triple": "Ketuk tiga kali",
+    "gestures.long": "Tekan lama",
+    "gestures.note": "Perubahan langsung dikirim ke earbud — coba saat musik diputar.",
+    "gestures.notSet": "Belum diatur",
+    "gestures.unknown": "Tidak dikenal ({code})",
+    "gestures.act.0": "Asisten suara",
+    "gestures.act.1": "Putar / jeda",
+    "gestures.act.2": "Lagu sebelumnya",
+    "gestures.act.3": "Lagu berikutnya",
+    "gestures.act.4": "Perbesar volume",
+    "gestures.act.5": "Perkecil volume",
+    "gestures.act.6": "Kontrol kebisingan",
+    "gestures.act.8": "Tidak ada",
+
+    "effects.title": "Efek audio",
+    "effects.sub": "Fitur pintar pada earbud Anda",
+    "effects.dual": "Koneksi ganda",
+    "effects.dualDesc": "Tetap terhubung ke dua perangkat sekaligus",
+    "effects.adaptiveSound": "Suara adaptif",
+    "effects.adaptiveSoundDesc": "Sesuaikan kontrol kebisingan otomatis dengan sekitar",
+    "effects.autoAnswer": "Jawab otomatis",
+    "effects.autoAnswerDesc": "Jawab panggilan saat earbud dipakai",
+    "effects.adaptiveAnc": "ANC adaptif",
+    "effects.adaptiveAncDesc": "Peredam kebisingan yang menyesuaikan dengan pasangan di telinga",
+    "effects.customizedAnc": "ANC kustom",
+    "effects.customizedAncDesc": "Sesuaikan peredam kebisingan dengan pendengaran Anda",
+    "effects.strengthTitle": "Kekuatan efek",
+    "effects.strengthAnc": "Peredam kebisingan",
+    "effects.strengthTransparency": "Transparansi",
+
+    "empty.title": "Tidak ada earbud terhubung",
+    "empty.desc":
+      "Buka tutup case earbud dan pastikan earbud menyala serta dalam jangkauan, lalu tambahkan di bawah.",
+
+    "picker.foot":
+      "Mendukung Redmi / Xiaomi Buds (3 Pro, 4, 5 Pro, 6, 8 …) — satu koneksi aktif dalam satu waktu.",
+
+    "popup.volume": "Volume Windows",
+  },
 };
 
 export function detectSystemLocale(): Locale {
@@ -268,7 +398,9 @@ export function detectSystemLocale(): Locale {
       ? navigator.languages
       : [navigator.language || "en"];
   for (const lang of candidates) {
-    if (lang.toLowerCase().startsWith("zh")) return "zh-CN";
+    const lower = lang.toLowerCase();
+    if (lower.startsWith("zh")) return "zh-CN";
+    if (lower === "id" || lower.startsWith("id-")) return "id";
   }
   return "en";
 }
@@ -276,7 +408,7 @@ export function detectSystemLocale(): Locale {
 export function getLocalePreference(): LocalePreference {
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved === "system" || saved === "en" || saved === "zh-CN") {
+    if (saved === "system" || saved === "en" || saved === "zh-CN" || saved === "id") {
       return saved;
     }
   } catch {
@@ -366,7 +498,8 @@ export function initI18n(onChanged?: (locale: Locale) => void) {
 
   // Listen for locale changes emitted by another window (e.g. main -> popup).
   void listen<Locale>("locale-changed", (event) => {
-    const next = event.payload === "zh-CN" ? "zh-CN" : "en";
+    const next: Locale =
+      event.payload === "zh-CN" || event.payload === "id" ? event.payload : "en";
     if (next !== currentLocale) {
       notifyLocale(next);
     }
